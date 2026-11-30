@@ -30,7 +30,10 @@ class SqlInitializationConfigurationTest {
   private MockEnvironment loadConfiguration(String... activeProfiles) {
     // Read main configuration without the application.properties on the test classpath.
     var mainResources =
-        EquipmentInspectionSystemApplication.class.getProtectionDomain().getCodeSource().getLocation();
+        EquipmentInspectionSystemApplication.class
+            .getProtectionDomain()
+            .getCodeSource()
+            .getLocation();
     var environment = new MockEnvironment();
     environment.setProperty("spring.config.location", mainResources.toExternalForm());
     environment.setActiveProfiles(activeProfiles);
