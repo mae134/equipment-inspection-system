@@ -29,6 +29,8 @@ class SecurityConfigTest {
 
   @Autowired private MockMvc mockMvc;
 
+  @Autowired private CustomUserDetailsService userDetails;
+
   @Autowired private EquipmentService equipmentService;
 
   @Autowired private EquipmentRepository equipmentRepository;
@@ -43,21 +45,24 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             get("/equipment/1/inspections/new")
-                .with(user("inspector@example.com").roles("INSPECTOR")))
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isOk());
   }
 
   @Test
   void inspectorCannotAccessAdminApi() throws Exception {
     mockMvc
-        .perform(get("/api/equipment").with(user("inspector@example.com").roles("INSPECTOR")))
+        .perform(
+            get("/api/equipment")
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isForbidden());
   }
 
   @Test
   void adminCanAccessAdminApi() throws Exception {
     mockMvc
-        .perform(get("/api/equipment").with(user("admin@example.com").roles("ADMIN")))
+        .perform(
+            get("/api/equipment").with(user(userDetails.loadUserByUsername("admin@example.com"))))
         .andExpect(status().isOk());
   }
 
@@ -82,28 +87,32 @@ class SecurityConfigTest {
   @Test
   void authenticatedUserCanAccessDashboard() throws Exception {
     mockMvc
-        .perform(get("/dashboard").with(user("inspector@example.com").roles("INSPECTOR")))
+        .perform(
+            get("/dashboard").with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isOk());
   }
 
   @Test
   void adminCanAccessDashboard() throws Exception {
     mockMvc
-        .perform(get("/dashboard").with(user("admin@example.com").roles("ADMIN")))
+        .perform(get("/dashboard").with(user(userDetails.loadUserByUsername("admin@example.com"))))
         .andExpect(status().isOk());
   }
 
   @Test
   void adminCanAccessEquipmentCreatePage() throws Exception {
     mockMvc
-        .perform(get("/equipment/new").with(user("admin@example.com").roles("ADMIN")))
+        .perform(
+            get("/equipment/new").with(user(userDetails.loadUserByUsername("admin@example.com"))))
         .andExpect(status().isOk());
   }
 
   @Test
   void inspectorCannotAccessEquipmentCreatePage() throws Exception {
     mockMvc
-        .perform(get("/equipment/new").with(user("inspector@example.com").roles("INSPECTOR")))
+        .perform(
+            get("/equipment/new")
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isForbidden());
   }
 
@@ -112,7 +121,7 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             post("/equipment")
-                .with(user("inspector@example.com").roles("INSPECTOR"))
+                .with(user(userDetails.loadUserByUsername("inspector@example.com")))
                 .with(csrf())
                 .param("equipmentCode", "EQ-TEST-403")
                 .param("name", "認可テスト設備"))
@@ -132,7 +141,7 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             post("/equipment")
-                .with(user("admin@example.com").roles("ADMIN"))
+                .with(user(userDetails.loadUserByUsername("admin@example.com")))
                 .with(csrf())
                 .param("equipmentCode", "")
                 .param("name", ""))
@@ -144,14 +153,18 @@ class SecurityConfigTest {
   @Test
   void adminCanAccessEquipmentDetailPage() throws Exception {
     mockMvc
-        .perform(get("/equipment/999999999").with(user("admin@example.com").roles("ADMIN")))
+        .perform(
+            get("/equipment/999999999")
+                .with(user(userDetails.loadUserByUsername("admin@example.com"))))
         .andExpect(status().isNotFound());
   }
 
   @Test
   void inspectorCanAccessEquipmentDetailPage() throws Exception {
     mockMvc
-        .perform(get("/equipment/999999999").with(user("inspector@example.com").roles("INSPECTOR")))
+        .perform(
+            get("/equipment/999999999")
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isNotFound());
   }
 
@@ -166,7 +179,12 @@ class SecurityConfigTest {
   @Test
   void otherRoleCannotAccessEquipmentDetailPage() throws Exception {
     mockMvc
-        .perform(get("/equipment/999999999").with(user("viewer@example.com").roles("VIEWER")))
+        .perform(
+            get("/equipment/999999999")
+                .with(
+                    user(
+                        new IdentifiedUserDetails(
+                            1L, "inspector@example.com", "", true, "VIEWER"))))
         .andExpect(status().isForbidden());
   }
 
@@ -194,7 +212,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               get("/equipment/{equipmentId}", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN")))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com"))))
           .andExpect(status().isOk())
           .andExpect(view().name("equipment-detail"))
           .andExpect(model().attributeExists("equipment"))
@@ -213,7 +231,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               get("/equipment/{equipmentId}", equipment.id())
-                  .with(user("inspector@example.com").roles("INSPECTOR")))
+                  .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
           .andExpect(status().isOk())
           .andExpect(view().name("equipment-detail"))
           .andExpect(model().attributeExists("equipment"))
@@ -227,7 +245,8 @@ class SecurityConfigTest {
   void adminCanAccessInspectionItemSettingsPage() throws Exception {
     mockMvc
         .perform(
-            get("/equipment/1/inspection-items").with(user("admin@example.com").roles("ADMIN")))
+            get("/equipment/1/inspection-items")
+                .with(user(userDetails.loadUserByUsername("admin@example.com"))))
         .andExpect(status().isOk())
         .andExpect(view().name("inspection-item-settings"))
         .andExpect(model().attributeExists("equipment", "inspectionItems"));
@@ -238,7 +257,7 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             get("/equipment/1/inspection-items")
-                .with(user("inspector@example.com").roles("INSPECTOR")))
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isForbidden());
   }
 
@@ -258,7 +277,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               get("/equipment/{equipmentId}/edit", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN")))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com"))))
           .andExpect(status().isOk())
           .andExpect(view().name("equipment-edit"))
           .andExpect(model().attributeExists("equipmentForm", "equipmentId"));
@@ -271,7 +290,8 @@ class SecurityConfigTest {
   void inspectorCannotAccessEquipmentEditPage() throws Exception {
     mockMvc
         .perform(
-            get("/equipment/999999999/edit").with(user("inspector@example.com").roles("INSPECTOR")))
+            get("/equipment/999999999/edit")
+                .with(user(userDetails.loadUserByUsername("inspector@example.com"))))
         .andExpect(status().isForbidden());
   }
 
@@ -288,7 +308,7 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             post("/equipment/999999999/edit")
-                .with(user("inspector@example.com").roles("INSPECTOR"))
+                .with(user(userDetails.loadUserByUsername("inspector@example.com")))
                 .with(csrf())
                 .param("equipmentCode", "EQ-002")
                 .param("name", "更新後の設備"))
@@ -300,7 +320,7 @@ class SecurityConfigTest {
     mockMvc
         .perform(
             post("/equipment/999999999/edit")
-                .with(user("admin@example.com").roles("ADMIN"))
+                .with(user(userDetails.loadUserByUsername("admin@example.com")))
                 .param("equipmentCode", "EQ-002")
                 .param("name", "更新後の設備"))
         .andExpect(status().isForbidden());
@@ -314,7 +334,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               post("/equipment/{equipmentId}/edit", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN"))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com")))
                   .with(csrf())
                   .param("equipmentCode", equipment.equipmentCode())
                   .param("name", "更新後の設備名")
@@ -348,7 +368,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               post("/equipment/{equipmentId}/edit", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN"))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com")))
                   .with(csrf())
                   .param("equipmentCode", "")
                   .param("name", ""))
@@ -374,7 +394,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               post("/equipment/{equipmentId}/edit", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN"))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com")))
                   .with(csrf())
                   .param("equipmentCode", "A".repeat(21))
                   .param("name", "B".repeat(101))
@@ -419,7 +439,7 @@ class SecurityConfigTest {
       mockMvc
           .perform(
               post("/equipment/{equipmentId}/edit", equipment.id())
-                  .with(user("admin@example.com").roles("ADMIN"))
+                  .with(user(userDetails.loadUserByUsername("admin@example.com")))
                   .with(csrf())
                   .param("equipmentCode", equipment.equipmentCode())
                   .param("name", "更新後の設備名")

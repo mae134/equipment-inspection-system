@@ -13,6 +13,8 @@
 
 対象は [Issue #146](https://github.com/mae134/equipment-inspection-system/issues/146) の初期ユーザー登録とする。構成の背景は [詳細設計書](../design/detailed/146-initial-user-registration-design.md) を参照する。
 
+登録済みユーザーの削除手順は [User Deletion Runbook](user-deletion-runbook.md) を参照する。
+
 ---
 
 ## 2. 実行前提

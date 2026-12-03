@@ -1,20 +1,24 @@
 package com.mae134.equipmentinspection.security;
 
+import com.mae134.equipmentinspection.user.UserRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.HeaderWriterFilter;
 
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
 
   @Bean
-  public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+  public SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepository users)
+      throws Exception {
 
-    http.authorizeHttpRequests(
+    http.addFilterAfter(new ActiveUserFilter(users), HeaderWriterFilter.class)
+        .authorizeHttpRequests(
             auth ->
                 auth.requestMatchers("/login", "/h2-console/**")
                     .permitAll()
