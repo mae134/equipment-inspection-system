@@ -13,6 +13,7 @@ import com.mae134.equipmentinspection.equipment.EquipmentRepository;
 import com.mae134.equipmentinspection.exception.ResourceNotFoundException;
 import com.mae134.equipmentinspection.user.User;
 import com.mae134.equipmentinspection.user.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,12 +31,15 @@ class InspectionServiceTest {
 
   @Mock private UserRepository userRepository;
 
+  @Mock private EntityManager entityManager;
+
   private InspectionService inspectionService;
 
   @BeforeEach
   void setUp() {
     inspectionService =
-        new InspectionService(inspectionRepository, equipmentRepository, userRepository);
+        new InspectionService(
+            inspectionRepository, equipmentRepository, userRepository, entityManager);
   }
 
   @Test
@@ -45,6 +49,7 @@ class InspectionServiceTest {
 
     User user = mock(User.class);
     when(user.getId()).thenReturn(1L);
+    when(user.getActive()).thenReturn(true);
 
     InspectionRequest request =
         new InspectionRequest(1L, 1L, LocalDateTime.of(2026, 8, 10, 16, 0), "異常なし");
@@ -60,7 +65,7 @@ class InspectionServiceTest {
 
     when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
 
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+    when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
 
     when(inspectionRepository.save(any(Inspection.class))).thenReturn(savedInspection);
 
@@ -72,7 +77,7 @@ class InspectionServiceTest {
     assertEquals("異常なし", response.comment());
 
     verify(equipmentRepository).findById(1L);
-    verify(userRepository).findById(1L);
+    verify(userRepository).findByIdForUpdate(1L);
     verify(inspectionRepository).save(any(Inspection.class));
   }
 
@@ -86,7 +91,7 @@ class InspectionServiceTest {
     assertThrows(ResourceNotFoundException.class, () -> inspectionService.save(request));
 
     verify(equipmentRepository).findById(999L);
-    verify(userRepository, never()).findById(any());
+    verify(userRepository, never()).findByIdForUpdate(any());
     verify(inspectionRepository, never()).save(any(Inspection.class));
   }
 
@@ -99,12 +104,12 @@ class InspectionServiceTest {
 
     when(equipmentRepository.findById(1L)).thenReturn(Optional.of(equipment));
 
-    when(userRepository.findById(999L)).thenReturn(Optional.empty());
+    when(userRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
     assertThrows(ResourceNotFoundException.class, () -> inspectionService.save(request));
 
     verify(equipmentRepository).findById(1L);
-    verify(userRepository).findById(999L);
+    verify(userRepository).findByIdForUpdate(999L);
     verify(inspectionRepository, never()).save(any(Inspection.class));
   }
 }

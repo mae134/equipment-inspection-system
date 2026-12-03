@@ -3,14 +3,23 @@ package com.mae134.equipmentinspection.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.mae134.equipmentinspection.exception.ResourceNotFoundException;
+import com.mae134.equipmentinspection.inspection.InspectionRequest;
+import com.mae134.equipmentinspection.inspection.InspectionService;
+import com.mae134.equipmentinspection.inspectionrecord.InspectionRecordForm;
+import com.mae134.equipmentinspection.inspectionrecord.InspectionRecordItemForm;
+import com.mae134.equipmentinspection.inspectionrecord.InspectionRecordService;
 import com.mae134.equipmentinspection.user.UserDeletionService.DeletionMode;
+import jakarta.persistence.EntityManager;
 import java.sql.DatabaseMetaData;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +42,9 @@ import org.springframework.transaction.support.TransactionTemplate;
     })
 class UserDeletionServiceTest {
   @Autowired private UserDeletionService service;
+  @Autowired private InspectionService inspectionService;
+  @Autowired private InspectionRecordService recordService;
+  @Autowired private EntityManager entityManager;
   @Autowired private UserRepository users;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private DataSource dataSource;
@@ -179,6 +191,7 @@ class UserDeletionServiceTest {
               .isIn(
                   (short) DatabaseMetaData.importedKeyNoAction,
                   (short) DatabaseMetaData.importedKeyRestrict);
+          assertThat(keys.getString("PKCOLUMN_NAME")).isEqualToIgnoringCase("id");
           references.add(keys.getString("FKTABLE_NAME") + "." + keys.getString("FKCOLUMN_NAME"));
         }
         assertThat(references)
@@ -238,6 +251,245 @@ class UserDeletionServiceTest {
     assertThat(service.inspect(target.getEmail())).isEqualTo(preview);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void associationFirstMakesPhysicalDeletionConfirmationStale(boolean reassignment)
+      throws Exception {
+    User target = createUser("INSPECTOR", true);
+    long equipment = createEquipment();
+    Long existingInspection = reassignment ? createInspection(createUser("ADMIN", true)) : null;
+    var request = inspectionRequest(equipment, target.getId());
+    var preview = service.inspect(target.getEmail());
+    assertThat(preview.mode()).isEqualTo(DeletionMode.PHYSICAL);
+    var associated = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var attempting = new CountDownLatch(1);
+    var pid = new AtomicInteger();
+    long inspectionId;
+
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var writer =
+          executor.submit(
+              () ->
+                  new TransactionTemplate(transactions)
+                      .execute(
+                          status -> {
+                            long id =
+                                reassignment
+                                    ? inspectionService.update(existingInspection, request).id()
+                                    : inspectionService.save(request).id();
+                            associated.countDown();
+                            await(commit);
+                            return id;
+                          }));
+      try {
+        await(associated);
+        var deleter =
+            executor.submit(
+                () ->
+                    assertThatThrownBy(
+                            () ->
+                                new TransactionTemplate(transactions)
+                                    .executeWithoutResult(
+                                        status -> {
+                                          signalAttempt(attempting, pid);
+                                          service.delete(preview);
+                                        }))
+                        .isInstanceOf(UserDeletionService.TargetChanged.class));
+        await(attempting);
+        awaitPostgresLock(pid);
+        assertThat(deleter.isDone()).isFalse();
+        commit.countDown();
+        inspectionId = writer.get(10, TimeUnit.SECONDS);
+        deleter.get(10, TimeUnit.SECONDS);
+      } finally {
+        commit.countDown();
+      }
+    }
+
+    assertThat(inspectionService.findById(inspectionId).userId()).isEqualTo(target.getId());
+    assertThat(service.inspect(target.getEmail()).mode()).isEqualTo(DeletionMode.LOGICAL);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void deletionFirstRejectsNewAssociationAndReassignment(boolean logical) throws Exception {
+    User target = createUser("INSPECTOR", true);
+    User original = createUser("ADMIN", true);
+    long equipment = createEquipment();
+    Long existingInspection = logical ? createInspection(original) : null;
+    Long historicalInspection = logical ? createInspection(target) : null;
+    var request = inspectionRequest(equipment, target.getId());
+    var preview = service.inspect(target.getEmail());
+    var deleted = new CountDownLatch(1);
+    var commit = new CountDownLatch(1);
+    var attempting = new CountDownLatch(1);
+    var pid = new AtomicInteger();
+    Long count = jdbc.queryForObject("select count(*) from inspection", Long.class);
+
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var deleter =
+          executor.submit(
+              () ->
+                  new TransactionTemplate(transactions)
+                      .executeWithoutResult(
+                          status -> {
+                            assertThat(service.delete(preview))
+                                .isEqualTo(logical ? DeletionMode.LOGICAL : DeletionMode.PHYSICAL);
+                            deleted.countDown();
+                            await(commit);
+                          }));
+      try {
+        await(deleted);
+        var writer =
+            executor.submit(
+                () ->
+                    assertThatThrownBy(
+                            () ->
+                                new TransactionTemplate(transactions)
+                                    .executeWithoutResult(
+                                        status -> {
+                                          // ロック取得前にキャッシュされた有効状態では担当者を決められない。
+                                          assertThat(
+                                                  entityManager
+                                                      .find(User.class, target.getId())
+                                                      .getActive())
+                                              .isTrue();
+                                          signalAttempt(attempting, pid);
+                                          if (logical) {
+                                            inspectionService.update(existingInspection, request);
+                                          } else {
+                                            inspectionService.save(request);
+                                          }
+                                        }))
+                        .isInstanceOf(
+                            logical
+                                ? IllegalArgumentException.class
+                                : ResourceNotFoundException.class));
+        await(attempting);
+        awaitPostgresLock(pid);
+        assertThat(writer.isDone()).isFalse();
+        commit.countDown();
+        deleter.get(10, TimeUnit.SECONDS);
+        writer.get(10, TimeUnit.SECONDS);
+      } finally {
+        commit.countDown();
+      }
+    }
+
+    assertThat(jdbc.queryForObject("select count(*) from inspection", Long.class)).isEqualTo(count);
+    if (logical) {
+      assertThat(inspectionService.findById(existingInspection).userId())
+          .isEqualTo(original.getId());
+      assertThat(inspectionService.findById(historicalInspection).userId())
+          .isEqualTo(target.getId());
+      assertThat(service.inspect(target.getEmail()).active()).isFalse();
+    } else {
+      assertThat(users.existsById(target.getId())).isFalse();
+    }
+  }
+
+  @Test
+  void reassignmentLockTimeoutRollsBackInspectionUpdate() throws Exception {
+    User target = createUser("INSPECTOR", true);
+    User original = createUser("ADMIN", true);
+    long id = createInspection(original);
+    var before = inspectionService.findById(id);
+    var request = inspectionRequest(createEquipment(), target.getId());
+    var locked = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      var holder =
+          executor.submit(
+              () ->
+                  new TransactionTemplate(transactions)
+                      .executeWithoutResult(
+                          status -> {
+                            users.findByIdForUpdate(target.getId()).orElseThrow();
+                            locked.countDown();
+                            await(release);
+                          }));
+      try {
+        await(locked);
+        assertThatThrownBy(() -> inspectionService.update(id, request))
+            .isInstanceOf(PessimisticLockingFailureException.class);
+      } finally {
+        release.countDown();
+      }
+      holder.get(10, TimeUnit.SECONDS);
+    }
+    assertThat(inspectionService.findById(id)).isEqualTo(before);
+    assertThat(service.inspect(target.getEmail()).relatedInspections()).isFalse();
+  }
+
+  @Test
+  void recordServicePreservesHistoryAndRollsBackWhenAnAssigneeOrResultIsInvalid() {
+    User target = createUser("INSPECTOR", true);
+    long equipment = createEquipment();
+    var form = new InspectionRecordForm();
+    form.setInspectionAt(LocalDateTime.now());
+    var item = new InspectionRecordItemForm();
+    item.setInspectionItemId(createItem(equipment));
+    item.setBooleanValue(true);
+    form.setItems(List.of(item));
+    var result = recordService.save(equipment, target.getId(), form).getFirst();
+    var history = recordService.findHistoryDetail(result.inspectionId());
+
+    assertThat(service.delete(service.inspect(target.getEmail()))).isEqualTo(DeletionMode.LOGICAL);
+    assertThatThrownBy(() -> recordService.save(equipment, target.getId(), form))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> recordService.save(equipment, Long.MAX_VALUE, form))
+        .isInstanceOf(ResourceNotFoundException.class);
+
+    User active = createUser("INSPECTOR", true);
+    var missingItem = new InspectionRecordItemForm();
+    missingItem.setInspectionItemId(Long.MAX_VALUE);
+    form.setItems(List.of(item, missingItem));
+    assertThatThrownBy(() -> recordService.save(equipment, active.getId(), form))
+        .isInstanceOf(ResourceNotFoundException.class);
+    assertThat(recordService.findHistoryByEquipmentId(equipment)).hasSize(1);
+    assertThat(recordService.findHistoryDetail(result.inspectionId())).isEqualTo(history);
+    assertThat(history.results()).hasSize(1);
+  }
+
+  private void signalAttempt(CountDownLatch attempting, AtomicInteger pid) {
+    if (System.getProperty("userDeletionTest.postgresPort") != null) {
+      jdbc.execute("set local lock_timeout = '5s'");
+      pid.set(jdbc.queryForObject("select pg_backend_pid()", Integer.class));
+    }
+    attempting.countDown();
+  }
+
+  private void awaitPostgresLock(AtomicInteger pid) throws InterruptedException {
+    if (pid.get() == 0) {
+      return;
+    }
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (System.nanoTime() < deadline) {
+      if (Boolean.TRUE.equals(
+          jdbc.queryForObject(
+              "select cardinality(pg_blocking_pids(?)) > 0", Boolean.class, pid.get()))) {
+        return;
+      }
+      Thread.sleep(10);
+    }
+    throw new AssertionError("PostgreSQL transaction did not wait on the expected lock.");
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(ex);
+    }
+  }
+
+  private static InspectionRequest inspectionRequest(long equipment, long user) {
+    return new InspectionRequest(equipment, user, LocalDateTime.now(), "updated");
+  }
+
   private User createUser(String role, boolean active) {
     User user = new User();
     user.setName("Test user");
@@ -273,7 +525,10 @@ class UserDeletionServiceTest {
   }
 
   private long createItem() {
-    long equipment = createEquipment();
+    return createItem(createEquipment());
+  }
+
+  private long createItem(long equipment) {
     jdbc.update(
         """
         insert into equipment_inspection_item
