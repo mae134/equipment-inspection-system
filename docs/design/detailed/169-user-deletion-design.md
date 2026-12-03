@@ -1,13 +1,16 @@
 # ユーザー削除スクリプト 詳細設計書
 
-| 項目           | 内容                                      |
-| -------------- | ----------------------------------------- |
-| 対象Issue      | #169 ユーザー削除スクリプトを実装する     |
-| 作成日         | 2026-11-30                                |
-| 更新日・承認日 | 2026-12-01                                |
-| バージョン     | 1.0                                       |
-| ステータス     | Approved Design（実装着手承認済み）       |
-| 関連Issue      | #146 初期ユーザー登録スクリプトを実装する |
+| 項目 | 内容 |
+| --- | --- |
+| 対象 Issue | #169 ユーザー削除スクリプトを実装する |
+| 作成日 | 2026-11-30 |
+| 更新日 | 2026-12-03 |
+| v1.0 設計承認日 | 2026-12-01 |
+| バージョン | 1.1 |
+| ステータス | Phase 1〜6 実施済み。Phase 7 実装反映・文書レビュー待ち |
+| 関連 Issue | #146 初期ユーザー登録スクリプトを実装する |
+
+v1.1 は実装と検証記録を反映した文書改訂。人による設計承認は第14.2節に記録する v1.0 の承認を指す。
 
 ## 1. 目的・基本方針
 
@@ -86,17 +89,19 @@ usersテーブルから対象ユーザーのレコードを削除する。
 
 削除処理はトランザクション内で実行する。
 
-削除対象の確認時と実行時の間にユーザー情報や関連データが変更された場合は、削除を中止して再確認を要求する。
+確認後に対象ユーザー情報、関連点検記録の有無、削除方式のいずれかが変わった場合は、削除を中止して再確認を要求する。
 
 物理削除時はDBの外部キー制約を最終的な整合性保護として利用する。
 
-削除時は対象Userを悲観的書き込みロック（PESSIMISTIC_WRITE）で取得し、同一トランザクション内で関連点検記録の存在と確認済み情報を再照合する。点検記録の新規登録・担当者変更も同じUserのロック取得後にactiveを確認し、コミットまでロックを保持する。InspectionService.save/updateをトランザクション化し、既存のInspectionRecordServiceの外側のトランザクションにも参加させる。確認時と実行時で削除方式または確認対象情報が異なる場合は中止し、別方式への自動切替は行わない。
+照会は読み取り専用トランザクションで行う。削除は `UserRepository.findByIdForUpdate` でユーザー行をロックした後に確認済みスナップショットを再照合する。照会と実行で方式が異なる場合は中止する。変更をフラッシュし、トランザクションがコミットされてから CLI が成功を返す。処理済みの場合は行を更新しない。
 
-実際のPostgreSQLの外部キー（inspection.user_id → users.id、削除時に関連行を消さないこと）とその他の参照関係を確認してから実削除を検証する。制約が想定と異なる場合は実装を止めてレビューする。削除と点検記録登録の競合、ロック待ち・失敗時のロールバックを検証する。
+`InspectionService.save/update` は既定の伝播で `InspectionRecordService.save` の外側のトランザクションに参加する。更新時は点検行を先に悲観的書き込みロック付きで再取得する。新規関連付け・担当者変更時は削除と同じユーザー行ロックを取得してからユーザー情報を再読み込みする。これにより永続化コンテキストに残る古い有効状態で判断せず、ロックはコミットまで保持する。
+
+隔離 PostgreSQL と Phase 6 の RDS で `inspection.user_id → users.id` の非カスケード外部キーを確認した。制約違反とロック失敗のロールバック、点検書き込みとの競合は隔離 PostgreSQL で検証した。照合対象は関連行の有無であり、関連行の件数や内容はスナップショットに含まれない。
 
 ## 4. ファイル構成
 
-### 4.1 新規作成予定
+### 4.1 追加ファイル
 
 ```text
 scripts/user/
@@ -119,12 +124,13 @@ src/main/java/com/mae134/equipmentinspection/
 │   └── UserDeletionService.java
 └── security/
     ├── ActiveUserFilter.java
-    └── ユーザーIDを保持するUserDetails実装（名称は実装時に決定）
+    └── IdentifiedUserDetails.java
 
 src/main/resources/
 └── application-user-deletion.properties
 
 src/test/java/com/mae134/equipmentinspection/
+├── UserDeletionStartupTest.java
 ├── user/
 │   ├── UserDeletionServiceTest.java
 │   └── UserDeletionCommandTest.java
@@ -132,7 +138,7 @@ src/test/java/com/mae134/equipmentinspection/
     └── ActiveUserFilterTest.java
 ```
 
-### 4.2 既存ファイル変更予定
+### 4.2 既存ファイルの変更
 
 | ファイル                                  | 変更内容                                     |
 | ----------------------------------------- | -------------------------------------------- |
@@ -143,13 +149,11 @@ src/test/java/com/mae134/equipmentinspection/
 | CustomUserDetailsService.java             | セッションとユーザーIDを対応付けるための変更 |
 | InspectionService.java                    | 無効ユーザーへの新規関連付け防止             |
 | terraform/runtime/iam.tf                  | 削除専用SSMパスの読み取り権限追加            |
-| 既存テスト                                | 必要な回帰テストの追加・更新                 |
+| `InspectionServiceTest.java`、`SecurityConfigTest.java` | ロック取得と ID 付き principal に合わせた回帰検証 |
 
-調査した登録・更新経路（InspectionRecordService.save、InspectionControllerの登録・更新）はすべてInspectionService.save/updateを経由する。両呼び出し元は原則変更不要。実装時に他の書き込み経路がないことも確認する。
+点検の登録・更新経路（`InspectionRecordService.save`、`InspectionController` の登録・更新）は `InspectionService.save/update` を経由する。
 
-User.java、Dockerfile、pom.xml、GitHub Actionsは原則変更しない。
-
-ファイル名およびメソッド名は設計段階の提案とする。
+`User.java`、`Dockerfile`、`pom.xml`、GitHub Actions は #169 で変更していない。
 
 ## 5. クラス・スクリプト設計
 
@@ -182,7 +186,7 @@ User.java、Dockerfile、pom.xml、GitHub Actionsは原則変更しない。
 - 削除結果の表示。
 - 終了コードの返却。
 
-AWSモードでは、専用ペイロードに従って対象確認または削除処理を実行する。
+公開メソッドは `int runLocal()` と `int runAws(String payload)`。ローカルは Java コンソールを要求し、メールアドレス、プレビュー、明示確認の順で処理する。確認は前後の空白を除いた `y` または `Y` を受け付け、EOF も取り消しとする。AWS は専用ペイロードに従って照会または削除する。
 
 ### 5.3 UserDeletionService
 
@@ -197,16 +201,17 @@ AWSモードでは、専用ペイロードに従って対象確認または削�
 - トランザクション内での物理削除または論理削除。
 - 削除結果の返却。
 
-メソッド案：
+実装の主要メソッドは以下のとおり。
 
 ```java
+@Transactional(readOnly = true)
 public DeletionTarget inspect(String email);
 
 @Transactional
-public DeletionResult delete(DeletionTarget confirmedTarget);
+public DeletionMode delete(DeletionTarget confirmedTarget);
 ```
 
-DeletionTargetには確認に必要なユーザーID、名前、メールアドレス、ロール、有効状態、更新日時、削除方式を保持する。
+DeletionTargetには確認に必要なユーザーID、名前、メールアドレス、ロール、有効状態、更新日時、削除方式、関連点検記録の有無を保持する。
 
 パスワードハッシュは含めない。
 
@@ -216,13 +221,13 @@ DBコミットが正常に完了した場合のみ成功を通知する。
 
 ### 5.4 InspectionRepository
 
-以下のメソッドを追加する。
+関連照会には以下のメソッドを使用する。
 
 ```java
 boolean existsByUserId(Long userId);
 ```
 
-削除対象ユーザーに関連する点検記録が存在するか確認する。
+削除対象ユーザーに関連する点検記録の有無を確認する。ユーザーロックは `UserRepository.findByIdForUpdate(Long id)` が `Optional<User>` を返す `PESSIMISTIC_WRITE` クエリとして提供する。
 
 ### 5.5 ActiveUserFilter
 
@@ -254,7 +259,7 @@ FilterはSpring Securityの認証情報復元後、認可処理前に実行す�
 - 実行結果の取得。
 - 一時リソースのクリーンアップ。
 
-既存create-user-aws.shの認証確認、タスク定義検証、タスク監視、異常終了処理を可能な限り再利用する。
+登録ランチャーと同じ固定のアカウント・ロール・リージョンと AWS CLI の安全設定を使用する。照会・削除の実行 UUID と所有権 UUID は各段階で独立し、実行 UUID を `startedBy` と client token に使用する。SSM パラメータ、タスク定義、タスクに所有権 UUID を `UserDeletionExecution` として付ける。照会の結果検証と後片付けが成功した後、`y` または `Y` を入力した場合のみ削除段階に進む。
 
 ## 6. 起動モード
 
@@ -284,7 +289,7 @@ spring.jpa.hibernate.ddl-auto=none
 spring.jpa.show-sql=false
 ```
 
-既存の登録専用起動時の設定検証およびログ抑制処理を再利用する。削除モードでもHibernateの追加スキーマ生成設定、SQLログ、接続初期化SQLなどの迂回設定を拒否する。AWS対象確認の構造化結果のみ明示的に標準出力へ出力する。
+既存の登録専用起動時の設定検証およびログ抑制処理を再利用する。削除モードでもHibernateの追加スキーマ生成設定、SQLログ、接続初期化SQLなどの迂回設定を拒否する。AWS Java CLI の成功時は照会・削除それぞれの構造化結果を標準出力へ1行出力する。
 
 登録モードと削除モードの同時指定、専用プロファイルのみの指定、矛盾する設定による起動を拒否する。
 
@@ -311,22 +316,19 @@ spring.jpa.show-sql=false
 
 ```text
 $ ./scripts/user/delete-user.sh --local
-
-=== User Deletion ===
+Local PostgreSQL target: 127.0.0.1:5433/equipment_inspection
 Environment: LOCAL
-Email: yamada@example.com
-
-=== Confirmation ===
+Email: inspector@example.com
 User ID: 12
 Name: 山田太郎
-Email: yamada@example.com
+Email: inspector@example.com
 Role: INSPECTOR
 Active: true
-Related inspections: Yes
+Updated at: 2026-12-01T12:00
+Related inspections: true
 Deletion type: LOGICAL
 
-The user will be disabled.
-Existing inspection records will be preserved.
+The user will be disabled. Existing inspection records will be preserved.
 
 Delete this user? [y/N]: y
 
@@ -347,13 +349,13 @@ SUCCESS: User disabled.
 | 3          | キャンセル                           |
 | 4          | AWS処理結果不明または後片付け失敗    |
 
-削除済み、論理削除済み、処理済みの結果はメッセージによって区別する。
+削除済み、無効化済み、処理済みは成功メッセージで区別する。終了コード `4` は AWS ランチャーが使用する。既知の結果でも後片付け失敗は `4` が優先し、コード `4` だけでは削除結果を判断できない。照会のログ不正・欠落は後片付け成功時に `1`、削除の成功ログを確定できない場合は `4`。
 
 ## 8. 認証・セッション設計
 
 ### 8.1 新規ログイン
 
-既存のCustomUserDetailsServiceを利用する。
+`CustomUserDetailsService` は、DB のユーザー ID を保持する `IdentifiedUserDetails` を返す。認証名はメールアドレスで、既存のパスワード認証、有効状態、`ROLE_ADMIN`・`ROLE_INSPECTOR` の権限を維持する。
 
 物理削除されたユーザーは検索結果が存在しないため、認証を拒否する。
 
@@ -369,7 +371,7 @@ SUCCESS: User disabled.
 
 既に処理中のリクエストを強制終了する仕組みは追加しない。
 
-DB確認に失敗した場合はアクセスを許可せず、適切なエラー応答を返す。
+`ActiveUserFilter` は Servlet の Security チェーン内で認証コンテキスト復元後、認可前に実行する。匿名アクセスは従来どおり処理する。ID 不明・無効・メール不一致・旧 principal では認証情報を消去し、既存 HTTP セッションを無効化して、画面を `/login` にリダイレクトする。API（`/api/**`）には HTTP 401 を返す。DB 照合失敗時もセッションを無効化し、詳細を含まない HTTP 503 を返す。
 
 ### 8.3 関連業務データへの影響
 
@@ -446,19 +448,22 @@ sequenceDiagram
 | 上書き               | 禁止                                                            |
 | サイズ               | UTF-8で4 KiB以内                                                |
 
-対象確認用ペイロードには操作種別およびメールアドレスを含める。
+ペイロードは段階ごとに UTF-8 の直列化結果が4096バイト以内であることを検査する。内容は `/dev/shm` の一時ファイルから AWS CLI に渡す。照会時のメールは入力どおり Java へ渡し、照会結果との照合では Java の `String.strip()` 相当の前後空白除去を行い、大文字・小文字を保持する。
 
-削除用ペイロードには操作種別、確認済み対象情報および明示的な実行確認を含める。
+| 操作 | 入力 JSON の必須フィールド | Java CLI の成功結果 JSON |
+| --- | --- | --- |
+| 照会 | `operation: "inspect"`、`executionId`、`email` | `operation: "inspect"`、同じ `executionId`、`target` |
+| 削除 | `operation: "delete"`、`executionId`、`confirmed: true`、`target` | `operation: "delete"`、同じ `executionId`、`outcome` |
 
-不明なフィールド、重複フィールド、不正な型、欠落フィールドおよび不正な操作種別を拒否する。
+`executionId` は小文字・ハイフン付きの UUID 文字列。明示確認値は真偽値で、Java CLI は有効な `confirmed: false` の削除要求を取り消す。重複・未知・欠落フィールド、型違い、不正な操作、後続の JSON 内容を拒否する。
 
-対象確認用と削除用の一時リソースは個別の実行IDによって管理する。
+`target` は `id`（正の符号付き64ビット整数）、`name`、`email`、`role`（`ADMIN` または `INSPECTOR`）、`active`（真偽値）、`updatedAt`（ISO ローカル日時文字列）、`mode`、`relatedInspections`（真偽値）からなる。`mode` と `outcome` は `PHYSICAL`、`LOGICAL`、`ALREADY_PROCESSED`。ランチャーは方式と有効状態・関連記録の有無の整合を検査し、削除結果が確認時の `mode` と一致することを確認する。制御文字の無害化は画面表示に限る。
 
 ### 9.4 対象確認結果の取得
 
 既存のCloudWatch Logs構成を利用し、対象確認タスクから必要最小限の構造化された結果を取得する（承認済み）。
 
-取得対象は、実行IDと対象タスクに対応するログストリームに限定する。
+取得対象はロググループ `/ecs/equipment-inspection-task` 内の `ecs/equipment-inspection-app/<task-id>` ストリームに限定する。ページをたどり、出力の欠落時は監視期限内で再試行する。ログ結果を受理する前に対象タスクとコンテナの停止、`EssentialContainerExited`、コンテナ終了コード `0` を確認する。
 
 - 対象タスクの正常終了を確認する。
 - 対象確認結果が一意であることを確認する。
@@ -534,81 +539,54 @@ AWS CLIの認証確認は誤操作防止の仕組みであり、実際の操作�
 
 IAM権限体系全体の見直しは後続のセキュリティ調査Issueで実施する。
 
-## 11. テスト計画（未実施）
+## 11. 検証計画と実績
+
+Phase 2〜6 の実績を記載する。Phase 7 の確認対象は文書。実機記録の詳細は [User Deletion Runbook](../../operations/user-deletion-runbook.md) の第10章を参照する。
 
 ### 11.1 基本機能
 
-- [ ] ADMINの物理削除
-- [ ] INSPECTORの物理削除
-- [ ] 関連する点検記録が存在するユーザーの論理削除
-- [ ] 論理削除済みユーザーの再指定
-- [ ] 関連データがなくなった論理削除済みユーザーの物理削除
-- [ ] 削除対象外ユーザーの維持
-- [ ] 既存点検記録および点検結果の維持
+| 確認項目 | 実績 |
+| --- | --- |
+| ADMIN・INSPECTOR の物理削除、履歴があるユーザーの論理削除、処理済みの再実行 | Phase 4 隔離 PostgreSQL と Phase 6 RDS で確認済み |
+| 無効かつ履歴なしの物理削除 | Phase 4 隔離 PostgreSQL で確認済み |
+| 対象外ユーザー、点検履歴・結果の維持 | Phase 4 の DB 照合と Phase 6 の DB・画面確認済み |
 
 ### 11.2 異常系・データ整合性
 
-- [ ] メールアドレス未入力拒否
-- [ ] 不正メール形式拒否
-- [ ] 対象不存在時の削除拒否
-- [ ] 対象外ロールの削除拒否
-- [ ] 削除キャンセル
-- [ ] 確認済みユーザー情報の変更時に削除を拒否
-- [ ] 関連データの状態変化時に削除を拒否
-- [ ] DBエラー時のロールバック
-- [ ] 点検記録登録との競合時の整合性維持
-- [ ] 外部キー制約の維持
-- [ ] 悲観的ロック取得後の再照合とロック失敗時の安全な終了
-- [ ] 削除方式の変化時に別方式へ自動切替しない
+| 確認項目 | 実績 |
+| --- | --- |
+| 空欄・不正メール・不存在・対象外ロール・取り消し | Java テストで確認済み。Phase 4 で不正メール・不存在・確認拒否・EOF、Phase 6 で不正メール・不存在・確認拒否を確認 |
+| 確認後のユーザー情報・関連記録有無の変化、削除方式の自動切替防止 | サービスの自動テストで確認済み |
+| FK、制約違反時のロールバック、ロック失敗、点検書き込みとの競合 | Phase 2〜3 の隔離 PostgreSQL で確認済み。Phase 6 で対象 RDS のユーザー参照 FK と非カスケードを確認 |
 
 ### 11.3 認証・セッション
 
-- [ ] 物理削除されたユーザーの新規ログイン拒否
-- [ ] 論理削除されたユーザーの新規ログイン拒否
-- [ ] 物理削除されたユーザーの既存セッション無効化
-- [ ] 論理削除されたユーザーの既存セッション無効化
-- [ ] 同一メールアドレスで再登録しても旧セッションが復活しない
-- [ ] 有効なユーザーの既存セッション維持
-- [ ] ユーザーIDを保持しない旧セッションの拒否
-- [ ] 匿名アクセス・既存ログイン・ログアウトの維持
-- [ ] DB確認失敗時のアクセス拒否
-- [ ] 論理削除済みユーザーへの新規点検記録の関連付け拒否
-- [ ] 既存点検履歴の表示維持
-- [ ] 無効な担当者への変更拒否と既存担当者を維持する更新の成功
-- [ ] 既存認証・認可処理の回帰テスト
+| 確認項目 | 実績 |
+| --- | --- |
+| 物理・論理削除後の新規ログイン拒否、既存セッション失効、同一メール再登録後の旧セッション拒否、有効ユーザーの利用継続 | Phase 3 の Security チェーンテストと Phase 6 の実機で確認済み |
+| 旧 principal、メール不一致、DB 照合失敗、匿名アクセス、ログイン・ログアウト・CSRF・既存ロール制限 | Phase 3 の自動テストで確認済み。Phase 6 でロール別 UI を確認。各ロールの直接 URL 認可の手動確認は未実施 |
+| 無効な新規担当者・変更先の拒否、既存担当者の維持、履歴・結果の保持 | Phase 3 の API・記録サービスの自動テストで確認済み。Phase 6 で履歴・結果の閲覧維持を確認 |
 
 ### 11.4 起動モード・ローカル環境
 
-- [ ] 削除専用起動時にWebサーバーが起動しない
-- [ ] 初期データ登録が行われない
-- [ ] DBスキーマの自動変更が行われない
-- [ ] 不正な起動モードを拒否する
-- [ ] 登録・削除モードの同時指定を拒否する
-- [ ] 想定外のDB接続先を拒否する
-- [ ] ローカルPostgreSQLで削除処理が成功する
-- [ ] 既存ユーザー登録処理が正常に動作する
+| 確認項目 | 実績 |
+| --- | --- |
+| Web 非起動、初期データ・スキーマ変更なし | 削除専用起動の自動テストと Phase 4 の実 JAR で確認済み |
+| 起動モードの競合、DB 接続先制限 | 専用起動テストとローカルランチャーのモック34ケースで確認済み |
+| ローカル削除・既存登録 | Phase 4 の隔離 PostgreSQL 16.15 と PTY で確認済み。通常の Compose 開発 DB での手動ブラウザー削除検証は未実施 |
 
 ### 11.5 AWS・運用検証
 
-- [ ] 想定外のAWSアカウント・IAMロールを拒否する
-- [ ] 対象確認タスクでDBが変更されない
-- [ ] 対象確認結果の取得失敗時に削除を拒否する
-- [ ] 実行確認なしに削除タスクを起動しない
-- [ ] ADMIN・INSPECTORの削除処理が成功する
-- [ ] 既存Webサービスを停止・更新しない
-- [ ] 正常終了時に一時リソースがクリーンアップされる
-- [ ] 異常終了・中断・タイムアウト時のクリーンアップを自動テストで検証する
-- [ ] 処理結果不明・クリーンアップ失敗時に残存識別子を通知する
-- [ ] パスワード・ハッシュ・DB認証情報が出力されない
-- [ ] IAM変更が必要最小限の範囲に限定される
-- [ ] 対象ログストリーム・実行IDの照合と不正・欠落・重複結果の拒否
-- [ ] 実環境のログ保存期間7日とアクセス権限の確認
-- [ ] Webサービスがセッション対策対応済みであることの確認
-- [ ] Terraform fmt・validateが成功する
-- [ ] AWS実環境で削除処理が成功する
-- [ ] AWS実環境で削除後の新規ログインおよび既存セッションが拒否される
-- [ ] 既存ユーザー登録処理の回帰テストが成功する
-- [ ] 既存自動テストがすべて成功する
+| 確認項目 | 実績 |
+| --- | --- |
+| STS・環境検査、照会と承認の分離、ログと実行 ID の照合、不正・重複・欠落結果の拒否 | Phase 5 モックで確認済み。Phase 6 で照会エラーと確認拒否を確認 |
+| 削除・登録の成功、Web サービス継続、正常終了後の一時リソース確認 | Phase 6 実機で確認済み |
+| 異常終了・タイムアウト・中断・後片付け失敗、結果不明時の識別子通知 | Phase 5 モックで確認済み |
+| 機密情報の扱い | Phase 4 の実プロセス引数・出力と Phase 5 モックで確認済み。AWS ログ全体での機密情報の不在は未確認 |
+| IAM | Terraform の変更は削除用 SSM パスの読み取り追加。実効 IAM 境界、幅広い既存権限と MFA は未監査または後続レビュー |
+| CloudWatch Logs | Terraform で7日保持。実際の保持期間と包括的なログアクセス権限は未確認 |
+| Web 側のセッション対策 | Phase 6 で削除後のセッション失効と再登録後の旧セッション拒否を確認済み |
+| 自動テスト・静的検査 | Phase 5 で AWS 削除モック98件、Maven 231件（失敗・エラー・スキップ各0）、Checkstyle 違反0、Spotless・Bash 構文・新規シェルの ShellCheck・Terraform fmt/validate 合格 |
 
 ## 12. 実装計画
 
@@ -622,7 +600,7 @@ IAM権限体系全体の見直しは後続のセキュリティ調査Issueで実
 | 6     | AWS実環境検証・回帰テスト                |
 | 7     | 運用手順書・最終レビュー・PR             |
 
-各Phaseの実装および検証が完了した段階でレビューを実施する。
+Phase 1〜6 の実施記録は第11章とランブックに記載する。Phase 7 の文書はレビュー待ち。
 
 AWS実環境への変更は運用者の明示的な承認後に実施する。
 
@@ -669,14 +647,8 @@ AWS実環境への変更は運用者の明示的な承認後に実施する。
 - [x] 既存登録処理の安全機構の再利用
 - [x] MFA強制・既存IAM権限全体の見直しは後続Issueで対応
 
-### 14.3 実装・検証時の残事項
+### 14.3 v1.0 承認時の条件と v1.1 の残事項
 
-- 実DBの外部キー制約、その他参照関係、競合制御の検証。
-- AWS実環境での実効権限、ログ取得・保存期間、タスク実行と後片付けの検証。
-- AWS運用開始前にセッション対策対応済みWebサービスを確認する。
-- JSONの厳密なフィールド契約、ロック用メソッド名、UserDetails実装名などの実装詳細は承認済み方針内で決定し、レビューする。
-- Issue本文末尾の欠落疑いは別途原文を確認し、必要なら明示的承認後に修正する。
+v1.0 のレビュー判定は条件付き合格で、Phase 2 の実装着手を承認した。未検証項目は合格扱いとせず、設計方針の変更は再承認を要する。承認時点ではコード・AWS リソースへの変更は未実施で、この承認に AWS 実環境への変更、GitHub Issue の更新、PR 作成・マージの許可は含まれなかった。
 
-レビュー判定は条件付き合格。設計方針は承認済みでありPhase 2の実装着手を許可する。検証未実施項目を合格扱いにしない。設計方針の変更が必要な場合は再承認を得る。
-
-本承認はAWS実環境への変更、GitHub Issueの更新、PR作成・マージを許可するものではない。現時点でコード・AWSリソースへの変更は未実施。
+v1.1 はこの承認履歴を保持し、実装と確認済みの結果を記録する。実効 IAM 境界の監査、CloudWatch Logs の実保持期間・包括的アクセス権限、AWS ログ全体の秘密情報有無、Phase 6 のロール別直接 URL 認可、再現しなかった Whitelabel Error（status 999）の原因は未確認。Issue 本文末尾は回帰テスト項目の途中で途切れており、欠落部分は未確認。

@@ -90,6 +90,13 @@ Pull Requestのマージ後は、以下の手順でローカル環境を整理�
 ./mvnw verify
 ```
 
+## ユーザー運用
+
+| 操作 | スクリプト | 手順 |
+| --- | --- | --- |
+| ユーザー登録 | `scripts/user/create-user.sh` | [User Registration Runbook](docs/operations/user-registration-runbook.md) |
+| ユーザー削除 | `scripts/user/delete-user.sh` | [User Deletion Runbook](docs/operations/user-deletion-runbook.md) |
+
 ## コード品質
 
 このプロジェクトでは、コード品質を維持するために以下のツールを使用しています。
