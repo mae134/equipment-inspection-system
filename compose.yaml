@@ -1,7 +1,6 @@
 services:
   postgres:
     image: postgres:17
-    container_name: equipment-inspection-postgres
     restart: unless-stopped
 
     environment:
@@ -10,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
 
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${LOCAL_DB_PORT:-5433}:5432"
 
     volumes:
       - postgres-data:/var/lib/postgresql/data
