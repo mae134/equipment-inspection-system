@@ -44,6 +44,7 @@ if [[ ${MOCK_DB:-} == bad-auth ]]; then
 fi
 case " $* " in
   *pg_control_system*) printf '%s\n' "${MOCK_IDENTITY:-123}" ;;
+  *"to_regnamespace('equipment_inspection_init_pending')"*) printf '%s\n' "${MOCK_PENDING:-f}" ;;
   *pg_class*) [[ $* == *"left(n.nspname, 3) <> 'pg_'"* ]]; printf '%s\n' "${MOCK_INIT_STATE:-t}" ;;
   *to_regclass*) printf '%s\n' "${MOCK_NORMAL_STATE:-t}" ;;
   *) exit 99 ;;
@@ -99,6 +100,7 @@ assert_run 1 'loopback binding' env MOCK_MAPPING=0.0.0.0:5433 "$launcher"
 assert_run 1 'not accepting connections' env MOCK_DB=unready "$launcher"
 assert_run 1 'authentication or local DB verification failed' env MOCK_DB=bad-auth "$launcher"
 assert_run 1 'not connected to the Compose' env MOCK_IDENTITY=456 "$launcher"
+assert_run 1 'initialization was interrupted' env MOCK_PENDING=t "$launcher"
 assert_run 1 'not initialized' env MOCK_NORMAL_STATE=f "$launcher"
 assert_run 1 'interactive terminal' "$launcher" --init </dev/null
 printf -v cmd '%q --init' "$launcher"
@@ -107,6 +109,7 @@ run_interactive() {
 }
 
 assert_run 1 'already initialized' run_interactive y
+MOCK_PENDING=t assert_run 1 'initialization was interrupted' run_interactive y
 assert_run 1 'Initialization cancelled' run_interactive n
 MOCK_INIT_STATE=f assert_run 0 'Java init' run_interactive y
 assert_run 7 'Java normal' env JAVA_TOOL_OPTIONS=-Dunsafe SPRING_DATASOURCE_URL=remote \
@@ -122,4 +125,4 @@ assert_run 7 'Seed policy: false' env APP_SEED_DEMO_DATA=true "$launcher"
 printf 'DB_PASSWORD=change-me\n' > "$project/.env"
 assert_run 1 'Set DB_PASSWORD' "$launcher"
 
-printf 'PASS: 21 local launcher cases\n'
+printf 'PASS: 23 local launcher cases\n'

@@ -4,7 +4,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.InitializingBean;
-import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
+import org.springframework.boot.jpa.autoconfigure.EntityManagerFactoryDependsOnPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
@@ -35,12 +35,8 @@ class SqlInitializationConfiguration {
   }
 
   @Bean
-  HibernatePropertiesCustomizer bootstrapSchemaMode(Bootstrap bootstrap) {
-    return properties -> {
-      if (bootstrap.existingPostgres && "update".equals(properties.get("hibernate.hbm2ddl.auto"))) {
-        properties.put("hibernate.hbm2ddl.auto", "validate");
-      }
-    };
+  static EntityManagerFactoryDependsOnPostProcessor bootstrapBeforeHibernate() {
+    return new EntityManagerFactoryDependsOnPostProcessor("databaseBootstrap");
   }
 
   @Bean
@@ -51,15 +47,19 @@ class SqlInitializationConfiguration {
 
   static final class Bootstrap implements AutoCloseable {
 
+    private static final String INITIALIZATION_MARKER = "equipment_inspection_init_pending";
+
     private Connection connection;
     private boolean existingPostgres;
     private final boolean development;
     private final boolean demoData;
+    private final boolean requireEmpty;
 
     Bootstrap(DataSource dataSource, boolean development, boolean demoData, boolean requireEmpty)
         throws SQLException {
       this.development = development;
       this.demoData = demoData;
+      this.requireEmpty = requireEmpty;
       connection = dataSource.getConnection();
       try {
         if (!"PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) {
@@ -76,6 +76,11 @@ class SqlInitializationConfiguration {
           throw new IllegalStateException(
               "Another application startup is initializing this database.");
         }
+        if (query("SELECT to_regnamespace('" + INITIALIZATION_MARKER + "') IS NOT NULL")) {
+          throw new IllegalStateException(
+              "Local database initialization was interrupted. Preserve this database and see "
+                  + "docs/development/docker-compose.md for recovery.");
+        }
         existingPostgres =
             query(
                 """
@@ -90,6 +95,15 @@ class SqlInitializationConfiguration {
                 """);
         if (requireEmpty && existingPostgres) {
           throw new IllegalStateException("Local initialization requires an empty database.");
+        }
+        if (requireEmpty) {
+          // Publish the marker before Hibernate starts, without releasing the transaction lock.
+          try (var markerConnection = dataSource.getConnection();
+              var statement = markerConnection.createStatement()) {
+            markerConnection.setAutoCommit(false);
+            statement.executeUpdate("CREATE SCHEMA " + INITIALIZATION_MARKER);
+            markerConnection.commit();
+          }
         }
       } catch (SQLException | RuntimeException failure) {
         try {
@@ -127,6 +141,11 @@ class SqlInitializationConfiguration {
             scripts.addScript(new ClassPathResource("data-dev.sql"));
           }
           scripts.populate(connection);
+        }
+        if (requireEmpty) {
+          try (var statement = connection.createStatement()) {
+            statement.executeUpdate("DROP SCHEMA " + INITIALIZATION_MARKER);
+          }
         }
         connection.commit();
       } finally {

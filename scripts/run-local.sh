@@ -117,6 +117,11 @@ expected=$(compose exec -T postgres psql -X -w -At -v ON_ERROR_STOP=1 \
   fail 'The port is not connected to the Compose PostgreSQL instance for this checkout.'
 
 printf 'Local PostgreSQL target: 127.0.0.1:%s/%s\n' "$db_port" "$database"
+pending=$(query "SELECT to_regnamespace('equipment_inspection_init_pending') IS NOT NULL") ||
+  fail 'Could not check for interrupted local database initialization.'
+[[ $pending == f ]] ||
+  fail 'Local database initialization was interrupted. Preserve this database and see docs/development/docker-compose.md for recovery.'
+
 schema=validate
 if [[ $init == true ]]; then
   [[ -t 0 ]] || fail 'Run --init in an interactive terminal.'

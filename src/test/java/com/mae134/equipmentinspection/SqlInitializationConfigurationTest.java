@@ -8,9 +8,25 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.env.MockEnvironment;
 
 class SqlInitializationConfigurationTest {
+
+  @Test
+  void h2SkipsPostgresBootstrapAndCannotBeUsedForExplicitLocalInitialization() throws Exception {
+    var dataSource = new DriverManagerDataSource("jdbc:h2:mem:bootstrap", "sa", "");
+    var configuration = new SqlInitializationConfiguration();
+    var environment = loadConfiguration("dev");
+    try (var bootstrap = configuration.databaseBootstrap(dataSource, environment)) {
+      bootstrap.finish();
+    }
+
+    environment.setProperty("app.init.require-empty", "true");
+    assertThatThrownBy(() -> configuration.databaseBootstrap(dataSource, environment))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Local initialization requires PostgreSQL.");
+  }
 
   @Test
   void normalAndDevelopmentProfilesHaveSeparateDefaults() {
