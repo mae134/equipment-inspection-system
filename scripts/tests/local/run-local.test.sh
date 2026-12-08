@@ -58,6 +58,7 @@ STUB
 cat > "$work/bin/java" <<'STUB'
 #!/bin/bash
 set -euo pipefail
+[[ $1 == -Djava.net.preferIPv4Stack=true && $2 == -jar ]]
 [[ $DB_PASSWORD == synthetic-test && $DB_USERNAME == equipment_user ]]
 [[ $APP_SEED_DEMO_DATA == true || $APP_SEED_DEMO_DATA == false ]]
 printf "Seed policy: %s\n" "$APP_SEED_DEMO_DATA"
@@ -99,7 +100,7 @@ assert_run 1 'not accepting connections' env MOCK_DB=unready "$launcher"
 assert_run 1 'authentication or local DB verification failed' env MOCK_DB=bad-auth "$launcher"
 assert_run 1 'not connected to the Compose' env MOCK_IDENTITY=456 "$launcher"
 assert_run 1 'not initialized' env MOCK_NORMAL_STATE=f "$launcher"
-assert_run 1 'interactive terminal' "$launcher" --init
+assert_run 1 'interactive terminal' "$launcher" --init </dev/null
 printf -v cmd '%q --init' "$launcher"
 run_interactive() {
   printf '%s\n' "$1" | script -qec "$cmd" /dev/null
