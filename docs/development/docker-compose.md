@@ -1,41 +1,104 @@
-# Docker Compose Development Environment
+# ローカル開発環境の構築・起動手順
 
-## 1. 対象環境
+## 1. 対象環境と必要なソフトウェアの導入
 
-Windows の WSL 2 上の Ubuntu で、PostgreSQL 17 を Docker Compose で起動し、Spring Boot を WSL 上で実行する。起動時に AWS の設定や認証情報は必要ない。
+対象は Windows 11、WSL 2、Ubuntu 24.04 LTS。Windows に Docker Desktop を導入し、Docker Compose で PostgreSQL 17 を起動する。Spring Boot は Ubuntu 上で実行し、Windows のブラウザからアクセスする。初回はソフトウェア、リポジトリ、Maven の依存関係、PostgreSQL イメージの取得にインターネット接続が必要。AWS の設定や認証情報は不要。
 
-| 必要なもの                           | 条件                                                                  |
-| ------------------------------------ | --------------------------------------------------------------------- |
-| Git、Bash、GNU coreutils、util-linux | Ubuntu 上で利用できること                                             |
-| Java                                 | JDK 21                                                                |
-| Maven                                | リポジトリに同梱された Maven Wrapper を使用                           |
-| Docker Desktop と Docker Compose     | WSL 統合を有効にし、WSL からローカルの Docker Engine を利用できること |
-| PostgreSQL クライアント              | `pg_isready` と `psql`（`PGREQUIREAUTH` 対応の 16 以上）              |
+この節のソフトウェア導入手順は公式資料に基づく。開発ツールが未導入の Windows 11 で、この節からログインまでを通しで実行した検証は未実施。構築済み環境で実施した起動・ログイン等の確認は「6. 動作確認記録」を参照。
 
-Docker Desktop を起動してから、WSL のターミナルで確認する。初回は Maven の依存関係と PostgreSQL イメージの取得にネットワーク接続が必要になる場合がある。
+### 1.1. WSL 2 と Ubuntu 24.04 LTS をインストールする
+
+Windows のスタートメニューで「PowerShell」を検索し、「管理者として実行」を選ぶ。ユーザーアカウント制御が表示されたら許可し、**管理者の Windows PowerShell** で実行する。
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+インストール後に Windows を再起動する。再起動後、スタートメニューから「Windows PowerShell」を通常どおり開き、次を実行する。WSL の更新時にユーザーアカウント制御が表示されたら許可する。すでに WSL が有効な場合も、`wsl --list --online` で `Ubuntu-24.04` を確認し、未導入なら上のインストールコマンドで追加できる。
+
+```powershell
+wsl --update
+wsl --version
+wsl --list --verbose
+```
+
+`wsl --list --verbose` の `Ubuntu-24.04` の行で `VERSION` が `2` であることを確認する。`1` の場合は PowerShell で `wsl --set-version Ubuntu-24.04 2` を実行し、もう一度確認する。WSL 2 が起動せず仮想化に関するエラーが出る場合は、PC の UEFI（BIOS）で仮想化が有効か確認する。設定変更後は Windows を再起動する。 [Microsoft の WSL インストール手順](https://learn.microsoft.com/ja-jp/windows/wsl/install)・[Canonical の Ubuntu on WSL 導入手順](https://ubuntu.com/wsl/docs/stable/howto/install-ubuntu-wsl2/)
+
+### 1.2. Ubuntu を開いて Linux ユーザーを作成する
+
+スタートメニューで「Ubuntu 24.04 LTS」を開く。または、**通常の Windows PowerShell** で次を実行する。
+
+```powershell
+wsl -d Ubuntu-24.04
+```
+
+初回は画面の案内に従って Linux のユーザー名とパスワードを設定する。パスワードを入力しても画面には文字が表示されない。入力後に Enter を押し、確認のためにもう一度入力する。このパスワードは後の `sudo` で使う。Windows のサインイン、ローカル DB、アプリのログインにはそれぞれ別の認証情報を使う。 [Microsoft の Linux ユーザー初期設定](https://learn.microsoft.com/ja-jp/windows/wsl/setup/environment#set-up-your-linux-username-and-password)
+
+ユーザー名に続く `$` のプロンプトが表示されたら Ubuntu に入っている。**Ubuntu のターミナル**で次を実行し、`VERSION_ID="24.04"` を確認する。PowerShell から開いた場合や作業場所が分からなくなった場合も、`cd ~` で Ubuntu 側のホームに戻れる。
+
+```bash
+cd ~
+cat /etc/os-release
+```
+
+### 1.3. Ubuntu にコマンドと JDK をインストールする
+
+**Ubuntu のターミナル**で実行する。`sudo` は Ubuntu 内でパッケージを導入するために使い、求められたら手順 1.2 で作成した Linux パスワードを入力する。パッケージの確認画面では内容を確認して続行する。
+
+```bash
+sudo apt update
+sudo apt install git openjdk-21-jdk bash coreutils util-linux postgresql-client-16 nano curl unzip ca-certificates
+```
+
+`coreutils` は `timeout`、`util-linux` は `flock` を提供する。PostgreSQL のクライアントは `psql` と `pg_isready` を提供し、サーバーは後で Docker Compose から起動する。`nano` は設定ファイル編集用、`curl`・`unzip`・`ca-certificates` は Wrapper の取得・展開や接続確認に使う。Maven はリポジトリ同梱の Maven Wrapper が取得する。 [PostgreSQL 16 のクライアント設定](https://www.postgresql.org/docs/16/libpq-envars.html)・[Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/)
+
+同じターミナルで各コマンドのパスを確認し、`java` と `javac` が 21、`psql` と `pg_isready` が 16 以上であることを確認する。
+
+```bash
+command -v git java javac bash timeout flock psql pg_isready nano curl unzip
+git --version
+java -version
+javac -version
+bash --version
+timeout --version
+flock --version
+psql --version
+pg_isready --version
+```
+
+### 1.4. Windows に Docker Desktop をインストールする
+
+1. [Docker Desktop for Windows の公式ダウンロード・インストールページ](https://docs.docker.com/desktop/setup/install/windows-install/) でシステム要件を確認し、PC のアーキテクチャに合うインストーラーをダウンロードする。`wsl --version` の WSL 自体のバージョンは 2.1.5 以上が必要。
+2. Windows でインストーラーを開き、ユーザー単位のインストールを選ぶ。この方式での Docker Desktop のインストールに管理者権限は不要。全ユーザー向けのインストールを選んだ場合は管理者権限が必要。インストーラーにサインアウトや再起動を求められたら、指示に従う。
+3. スタートメニューから Docker Desktop を起動し、初回画面の案内に従う。`Settings → General` で `Use WSL 2 based engine` を有効にする。環境によっては有効化済みでこの項目が表示されない。
+4. `Settings → Resources → WSL Integration` で `Ubuntu-24.04` の統合を有効にし、`Apply` または `Apply & restart` を選ぶ。統合画面が表示されず Windows コンテナーを使用している場合は、通知領域の Docker メニューで `Switch to Linux containers` を選ぶ。
+
+Docker Compose は Docker Desktop に含まれる。Docker Desktop を起動した状態で Ubuntu のターミナルを開き直し、**Ubuntu のターミナル**で Docker Engine に接続できることと Compose のバージョンが表示されることを確認する。以降の Docker 操作やアプリ起動は通常の Linux ユーザーで行う。 [Docker の WSL 2 バックエンド設定](https://docs.docker.com/desktop/features/wsl/)・[Docker Compose の導入](https://docs.docker.com/compose/install/)
 
 ```bash
 docker --context default info --format '{{.ServerVersion}}'
 docker compose version
-java -version
-pg_isready --version
-psql --version
 ```
 
 ## 2. 初回セットアップ
 
 ### 2.1. リポジトリの取得と設定
 
-開発環境を構築する場合は `dev` ブランチを取得する。リリース版を使用する場合は、必要な変更が反映された `main` ブランチを取得する。
+開発環境を構築する場合は `dev` ブランチを取得する。リリース版を使用する場合は、必要な変更が反映された `main` ブランチを取得する。次を **Ubuntu のターミナル**で実行し、Ubuntu 側のホームディレクトリに作業コピーを作る。
 
 ```bash
+cd ~
 git clone --branch dev https://github.com/mae134/equipment-inspection-system.git
 cd equipment-inspection-system
+./mvnw --version
 test -e .env || cp .env.example .env
 chmod 600 .env
+nano .env
 ```
 
-リポジトリ直下の信頼できる `.env` をエディターで開き、`DB_PASSWORD` に新規のローカル DB 用パスワードを設定する。既存ボリュームを使う場合は、ボリューム作成時のパスワードを設定する。`.env` は Git 管理対象外とし、認証情報をコマンド履歴、Git、共有ログに記録しない。
+`./mvnw --version` の初回実行時には Maven をダウンロードする。実行後に Maven のバージョンと Java 21 が表示されることを確認する。
+
+`nano` が開いたら、矢印キーで `DB_PASSWORD=` の行に移動し、`=` の直後にローカル DB 専用のパスワードを入力する。初回は英大文字・英小文字・数字を組み合わせた十分に長い値なら、空白や引用符を付けずに入力できる。既存ボリュームを使う場合は、ボリューム作成時のパスワードを設定する。`Ctrl+O`（英字の O）、Enter の順で `.env` に保存し、`Ctrl+X` で閉じる。`.env` は Git 管理対象外。認証情報はコマンド履歴、Git、共有ログに記録しない。
 
 | 変数                 | 設定                                                              |
 | -------------------- | ----------------------------------------------------------------- |
@@ -48,11 +111,16 @@ DB 名は `equipment_inspection`、DB ユーザー名は `equipment_user`。起�
 
 ### 2.2. PostgreSQL の起動と初期化
 
-リポジトリルートで実行する。
+Docker Desktop を起動した状態で、手順 2.1 から続けて **Ubuntu のターミナル**のリポジトリルートで実行する。
 
 ```bash
 docker --context default compose up -d postgres
 docker --context default compose ps
+```
+
+`postgres` の状態が `healthy` になるまで待つ。確認するには `docker --context default compose ps` を再実行する。新しい空の DB なら、同じターミナルで初期化を開始する。
+
+```bash
 ./scripts/run-local.sh --init
 ```
 
@@ -68,7 +136,7 @@ docker --context default compose ps
 
 ### 2.3. ブラウザでの確認
 
-起動後に Windows ブラウザで `http://localhost:8080/login` を開く。起動スクリプトは JVM に `-Djava.net.preferIPv4Stack=true` を渡し、アプリケーションの待ち受けを WSL 内の `127.0.0.1` に限定する。`LOCAL_HTTP_PORT` を変更した場合は URL にも反映する。
+起動ログに `Started EquipmentInspectionSystemApplication` が表示されたら、Ubuntu のターミナルを開いたまま Windows のブラウザ（Microsoft Edge など）で `http://localhost:8080/login` を開く。次の表から使うロールを選び、メールアドレスとパスワードを入力してログインする。起動スクリプトは JVM に `-Djava.net.preferIPv4Stack=true` を渡し、アプリケーションの待ち受けを WSL 内の `127.0.0.1` に限定する。`LOCAL_HTTP_PORT` を変更した場合は URL にも反映する。
 
 | ロール    | 開発用メールアドレス    | ローカル専用の固定サンプルパスワード |
 | --------- | ----------------------- | ------------------------------------ |
@@ -79,7 +147,7 @@ docker --context default compose ps
 
 ## 3. 通常起動・停止・再起動
 
-PostgreSQL を先に起動し、その後に Spring Boot を起動する。
+Docker Desktop を起動し、**Ubuntu のターミナル**で `cd ~/equipment-inspection-system` を実行する。PostgreSQL を先に起動し、その後に Spring Boot を起動する。
 
 ```bash
 docker --context default compose up -d postgres
