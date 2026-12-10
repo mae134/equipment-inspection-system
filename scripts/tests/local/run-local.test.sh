@@ -4,9 +4,10 @@ set -euo pipefail
 repo="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/project/scripts" "$work/project/target" "$work/bin"
+mkdir -p "$work/project/scripts/lib" "$work/project/target" "$work/bin"
 project="$work/project"
 cp "$repo/scripts/run-local.sh" "$project/scripts/"
+cp "$repo/scripts/lib/local.sh" "$project/scripts/lib/"
 touch "$project/compose.yaml" "$project/target/equipment-inspection-system-0.0.1-SNAPSHOT.jar"
 export PATH="$work/bin:$PATH" MOCK_ROOT="$work"
 launcher="$project/scripts/run-local.sh"
@@ -32,6 +33,20 @@ cat > "$work/bin/sleep" <<'STUB'
 #!/bin/bash
 exit 0
 STUB
+cat > "$work/bin/ss" <<'STUB'
+#!/bin/bash
+if [[ $* == *-ltnp* && -f .test-listener && -f .test-java-pid ]]; then
+  pid=$(<.test-java-pid)
+  [[ $(<.test-listener) == owned ]] || pid=1
+  printf 'LISTEN 0 32 127.0.0.1:8080 0.0.0.0:* users:(("java",pid=%s,fd=3))\n' "$pid"
+fi
+STUB
+cat > "$work/bin/curl" <<'STUB'
+#!/bin/bash
+printf '200'
+touch .test-http-checked
+exit "${MOCK_CURL_STATUS:-0}"
+STUB
 cat > "$work/bin/psql" <<'STUB'
 #!/bin/bash
 set -euo pipefail
@@ -45,7 +60,7 @@ fi
 case " $* " in
   *pg_control_system*) printf '%s\n' "${MOCK_IDENTITY:-123}" ;;
   *"to_regnamespace('equipment_inspection_init_pending')"*) printf '%s\n' "${MOCK_PENDING:-f}" ;;
-  *pg_class*) [[ $* == *"left(n.nspname, 3) <> 'pg_'"* ]]; printf '%s\n' "${MOCK_INIT_STATE:-t}" ;;
+  *pg_class*) [[ $* == *"left(n.nspname, 3) <> 'pg_'"* ]]; printf '%s\n' "${MOCK_SCHEMA:-existing}" ;;
   *to_regclass*) printf '%s\n' "${MOCK_NORMAL_STATE:-t}" ;;
   *) exit 99 ;;
 esac
@@ -67,7 +82,12 @@ printf "Seed policy: %s\n" "$APP_SEED_DEMO_DATA"
 [[ ! -v JAVA_TOOL_OPTIONS && ! -v SPRING_DATASOURCE_URL && ! -v SPRING_PROFILES_ACTIVE ]]
 [[ " $* " == *' --spring.profiles.active=dev --server.address=127.0.0.1 '* && " $* " != *synthetic-test* ]]
 case " $* " in
-  *' --spring.jpa.hibernate.ddl-auto=validate --app.init.require-empty=false '*) printf 'Java normal\n'; exit 7 ;;
+  *' --spring.jpa.hibernate.ddl-auto=validate --app.init.require-empty=false '*) printf 'Java normal\n'
+    if [[ -f .test-listener ]]; then
+      printf '%s\n' "$$" > .test-java-pid
+      /bin/sleep 1
+    fi
+    exit 7 ;;
   *' --spring.jpa.hibernate.ddl-auto=update --app.init.require-empty=true '*) printf 'Java init\n' ;;
   *) exit 99 ;;
 esac
@@ -83,7 +103,7 @@ assert_run() {
     printf 'FAIL: expected %s and message %s, got %s\n' "$expected" "$message" "$status" >&2
     exit 1
   fi
-  if [[ $expected == 1 || $expected == 2 ]]; then [[ $output != *'Java normal'* && $output != *'Java init'* ]]; fi
+  if [[ ( $expected == 1 || $expected == 2 ) && $message != 'Java init' ]]; then [[ $output != *'Java normal'* && $output != *'Java init'* ]]; fi
 }
 
 assert_run 0 'Usage:' "$launcher" --help
@@ -111,7 +131,7 @@ run_interactive() {
 assert_run 1 'already initialized' run_interactive y
 MOCK_PENDING=t assert_run 1 'initialization was interrupted' run_interactive y
 assert_run 1 'Initialization cancelled' run_interactive n
-MOCK_INIT_STATE=f assert_run 0 'Java init' run_interactive y
+MOCK_SCHEMA=empty assert_run 1 'Java init' run_interactive y
 assert_run 7 'Java normal' env JAVA_TOOL_OPTIONS=-Dunsafe SPRING_DATASOURCE_URL=remote \
   SPRING_PROFILES_ACTIVE=prod PGSERVICE=unsafe DOCKER_HOST=ssh://example.invalid \
   COMPOSE_PROJECT_NAME=wrong DB_PASSWORD=wrong bash -x "$launcher"
@@ -125,4 +145,21 @@ assert_run 7 'Seed policy: false' env APP_SEED_DEMO_DATA=true "$launcher"
 printf 'DB_PASSWORD=change-me\n' > "$project/.env"
 assert_run 1 'Set DB_PASSWORD' "$launcher"
 
-printf 'PASS: 23 local launcher cases\n'
+printf 'DB_PASSWORD=synthetic-test\n' > "$project/.env"
+assert_run 1 'interactive terminal' env MOCK_SCHEMA=empty "$launcher" --auto </dev/null
+assert_run 1 'without the expected application schema' env MOCK_SCHEMA=ambiguous "$launcher" --auto
+assert_run 7 'Java normal' "$launcher" --auto
+printf -v cmd '%q --auto' "$launcher"
+MOCK_SCHEMA=empty assert_run 1 'Java init' run_interactive y
+printf 'owned' > "$project/.test-listener"
+assert_run 7 'Application ready: http://localhost:8080/login' "$launcher" --auto
+[[ -f $project/.test-http-checked ]]
+unlink "$project/.test-http-checked"
+assert_run 7 'exited before readiness' env MOCK_CURL_STATUS=28 "$launcher" --auto
+[[ $output != *'Application ready:'* && -f $project/.test-http-checked ]]
+unlink "$project/.test-http-checked"
+printf 'foreign' > "$project/.test-listener"
+assert_run 7 'exited before readiness' "$launcher" --auto
+[[ $output != *'Application ready:'* && ! -e $project/.test-http-checked ]]
+
+printf 'PASS: 30 local launcher cases\n'

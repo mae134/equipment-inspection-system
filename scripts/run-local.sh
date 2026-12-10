@@ -3,83 +3,29 @@
 set +ax
 set -euo pipefail
 
-fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: scripts/run-local.sh [--init|--help]\n'; }
+usage() { printf 'Usage: scripts/run-local.sh [--init|--auto|--help]\n'; }
 
+auto=false
 case "$#:${1:-}" in
   0:) init=false ;;
   1:--init) init=true ;;
+  1:--auto) init=false; auto=true ;;
   1:--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
 
 root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
-[[ -f .env && -r .env && ! -L .env ]] ||
-  fail 'Create a trusted local .env from .env.example in the repository root.'
-for tool in docker pg_isready psql timeout flock java; do
+# shellcheck source=scripts/lib/local.sh
+source "$root/scripts/lib/local.sh"
+for tool in docker pg_isready psql timeout flock java ss curl; do
   command -v "$tool" >/dev/null || fail "Install the required tool: $tool."
 done
-
-unset db_password key value line
-db_port=5433 http_port=8080 demo_data=true
-declare -A seen=()
-literal="^'([^'\\\\]*)'$"
-while IFS= read -r line || [[ -n $line ]]; do
-  line=${line%$'\r'}
-  case "$line" in
-    ''|'#'*) continue ;;
-    DB_PASSWORD=*|LOCAL_DB_PORT=*|LOCAL_HTTP_PORT=*|APP_SEED_DEMO_DATA=*)
-      key=${line%%=*}
-      value=${line#*=}
-      [[ ! -v seen[$key] ]] || fail 'Remove duplicate local settings in .env.'
-      seen[$key]=1
-      case "$key" in
-        DB_PASSWORD)
-          if [[ $value =~ $literal ]]; then
-            db_password=${BASH_REMATCH[1]}
-          elif [[ $value =~ ^[a-zA-Z0-9_@%+=:.,/~!-]+$ ]]; then
-            db_password=$value
-          else
-            fail 'Set DB_PASSWORD to a nonempty literal as described in .env.example.'
-          fi ;;
-        LOCAL_DB_PORT) db_port=$value ;;
-        LOCAL_HTTP_PORT) http_port=$value ;;
-        APP_SEED_DEMO_DATA) demo_data=$value ;;
-      esac ;;
-    # AWS 用などの設定を Java や接続確認に取り込まない。
-    [A-Za-z_]*=*) continue ;;
-    *) [[ $line =~ ^[[:space:]]*$ ]] || fail 'Use one KEY=value entry per line in .env.' ;;
-  esac
-done < .env
-unset line value
-[[ -n ${db_password:-} && $db_password != change-me ]] ||
-  fail 'Set DB_PASSWORD for the local PostgreSQL volume in .env.'
-[[ $demo_data == true || $demo_data == false ]] || fail 'Set APP_SEED_DEMO_DATA to true or false.'
-for port in "$db_port" "$http_port"; do
-  if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
-    fail 'Set local ports to decimal numbers from 1 to 65535 without leading zeroes.'
-  fi
-done
-
-# 同じチェックアウトから起動と初期化を重ねて実行しない。
-exec 9<"$root"
-flock -n 9 || fail 'Another local launcher is running for this checkout.'
-
-docker_local() {
-  local var
-  for var in "${!COMPOSE_@}"; do unset "$var"; done
-  unset DOCKER_HOST DOCKER_CONTEXT
-  timeout 10s docker --context default "$@"
-}
-compose() {
-  DB_PASSWORD=$db_password LOCAL_DB_PORT=$db_port docker_local compose \
-    --project-directory "$root" -f "$root/compose.yaml" --env-file "$root/.env" "$@"
-}
-endpoint=$(docker_local context inspect default --format '{{.Endpoints.docker.Host}}' 2>/dev/null) ||
-  fail 'Start the local Docker Engine or Docker Desktop with WSL integration enabled.'
-[[ $endpoint == unix:///var/run/docker.sock ]] ||
-  fail 'Use the default local Docker context on /var/run/docker.sock.'
+unset project docker_timeout
+read_local_env
+set_compose_project
+lock_checkout
+check_docker_context
 container=$(compose ps --status running -q postgres 2>/dev/null) ||
   fail 'Check the local Docker Engine and Compose settings.'
 [[ $container =~ ^[a-f0-9]{12,64}$ ]] ||
@@ -122,20 +68,54 @@ pending=$(query "SELECT to_regnamespace('equipment_inspection_init_pending') IS 
 [[ $pending == f ]] ||
   fail 'Local database initialization was interrupted. Preserve this database and see docs/development/docker-compose.md for recovery.'
 
-schema=validate
-if [[ $init == true ]]; then
+confirm_initialization() {
   [[ -t 0 ]] || fail 'Run --init in an interactive terminal.'
   IFS= read -r -p 'Initialize this empty local database and start the application? [y/N] ' confirm ||
     fail 'Initialization cancelled.'
   [[ $confirm == y || $confirm == Y ]] || fail 'Initialization cancelled.'
-  state=$(query "SELECT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema')") ||
+}
+
+schema=validate
+if [[ $init == true ]]; then confirm_initialization; fi
+if [[ $auto == true || $init == true ]]; then
+  state=$(query "SELECT CASE
+    WHEN to_regclass('public.users') IS NOT NULL THEN 'existing'
+    WHEN EXISTS (
+      SELECT FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid
+      WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+      UNION ALL
+      SELECT FROM pg_namespace WHERE left(nspname, 3) <> 'pg_'
+        AND nspname NOT IN ('public', 'information_schema')
+      UNION ALL
+      SELECT FROM pg_proc p JOIN pg_namespace n ON p.pronamespace = n.oid
+      WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+      UNION ALL SELECT FROM pg_extension WHERE extname <> 'plpgsql'
+      UNION ALL SELECT FROM pg_event_trigger
+      UNION ALL
+      SELECT FROM pg_type t JOIN pg_namespace n ON t.typnamespace = n.oid
+      WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+    ) THEN 'ambiguous' ELSE 'empty' END") ||
     fail 'Could not check the local database schema.'
-  [[ $state == f ]] || fail 'The database is already initialized or contains objects. Use normal startup; no reset was performed.'
-  schema=update
+  if [[ $state == empty ]]; then
+    init=true
+  elif [[ $init == true ]]; then
+    fail 'The database is already initialized or contains objects. Use normal startup; no reset was performed.'
+  elif [[ $state != existing ]]; then
+    fail 'Database contains objects without the expected application schema. Preserve it and check the recovery guide.'
+  fi
 else
   state=$(query "SELECT to_regclass('public.users') IS NOT NULL") ||
     fail 'Could not check the local database schema.'
   [[ $state == t ]] || fail 'The database is not initialized. Run scripts/run-local.sh --init.'
+fi
+if [[ $init == true ]]; then
+  if [[ $auto == true ]]; then confirm_initialization; fi
+  schema=update
+fi
+
+listeners=$(linux_listeners) || fail 'Could not inspect local listeners.'
+if port_listens "$listeners" "$http_port"; then
+  fail "HTTP port $http_port is already in use."
 fi
 
 java_bin=$(type -P java)
@@ -145,10 +125,10 @@ env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 ./mvnw -q -DskipTests package ||
 jar="$root/target/equipment-inspection-system-0.0.1-SNAPSHOT.jar"
 [[ -f $jar && -r $jar ]] || fail 'The application JAR is missing after the build.'
 
-printf 'Starting local application on http://localhost:%s (dev profile).\n' "$http_port"
+printf 'Starting local application (dev profile)...\n'
 # DB パスワードは引数に含めず、空の環境から専用の記述子で渡す。
 # shellcheck disable=SC2016
-exec -c /bin/bash -c '
+(exec -c /bin/bash -c '
   set -euo pipefail
   IFS= read -r -d "" DB_PASSWORD <&3
   exec 3<&-
@@ -158,4 +138,54 @@ exec -c /bin/bash -c '
 ' run-local "jdbc:postgresql://127.0.0.1:$db_port/$database" "$username" "$demo_data" "$java_bin" -Djava.net.preferIPv4Stack=true -jar "$jar" \
   --spring.config.location=classpath:/ --spring.profiles.active=dev --server.address=127.0.0.1 \
   "--server.port=$http_port" "--spring.jpa.hibernate.ddl-auto=$schema" "--app.init.require-empty=$init" \
-  --spring.jpa.show-sql=false 3< <(printf '%s\0' "$db_password")
+  --spring.jpa.show-sql=false 3< <(printf '%s\0' "$db_password") ) &
+java_pid=$!
+
+stop_java() {
+  local deadline=$((SECONDS + 10))
+  kill -TERM "$java_pid" 2>/dev/null || :
+  while kill -0 "$java_pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 0.2; done
+  kill -KILL "$java_pid" 2>/dev/null || :
+  wait "$java_pid" 2>/dev/null || :
+}
+
+# 非同期の Bash 子プロセスは SIGINT を無視するため、JVM には TERM を送る。
+# shellcheck disable=SC2317
+forward_signal() {
+  stop_java
+  exit "$1"
+}
+trap 'forward_signal 130' INT
+trap 'forward_signal 143' TERM
+trap 'forward_signal 129' HUP
+
+# 同じ PID が IPv4 ループバックで待ち受けている場合だけ HTTP 応答を採用する。
+owns_http_listener() {
+  local listeners
+  listeners=$(timeout 2s ss -H -ltnp "sport = :$http_port") || return 1
+  awk -v endpoint="127.0.0.1:$http_port" -v owner="pid=$java_pid,"     '$4 == endpoint && index($0, owner) { found=1 } END { exit !found }' <<< "$listeners"
+}
+
+deadline=$((SECONDS + 120))
+while kill -0 "$java_pid" 2>/dev/null && (( SECONDS < deadline )); do
+  if owns_http_listener &&
+      http_status=$(curl -q --noproxy '*' --silent --max-time 2 --output /dev/null \
+        --write-out '%{http_code}' "http://127.0.0.1:$http_port/login") &&
+      [[ $http_status == 200 ]] &&
+      owns_http_listener && kill -0 "$java_pid" 2>/dev/null; then
+    printf 'Application ready: http://localhost:%s/login\n' "$http_port"
+    printf 'Initial local demo accounts (existing accounts may differ): admin@example.com / inspector@example.com, password: password\n'
+    wait "$java_pid"
+    exit $?
+  fi
+  sleep 1
+done
+if kill -0 "$java_pid" 2>/dev/null; then
+  stop_java
+  fail 'Application readiness timed out. Check the startup output and HTTP port.'
+fi
+status=0
+wait "$java_pid" || status=$?
+printf 'Application exited before readiness. Check the startup output.\n' >&2
+(( status != 0 )) || status=1
+exit "$status"
