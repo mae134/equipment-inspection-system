@@ -7,8 +7,18 @@ function Confirm-Phase([string]$Action) {
 
 function Invoke-WslCapture([string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
-    $output = & wsl.exe @Arguments 2>$null
-    $code = $LASTEXITCODE
+    $previousEncoding = [Console]::OutputEncoding
+    $previousWslUtf8 = $env:WSL_UTF8
+    try {
+        # Windows PowerShell 5.1 で日本語を含む登録名を保持する。
+        $env:WSL_UTF8 = '1'
+        [Console]::OutputEncoding = [Text.Encoding]::UTF8
+        $output = & wsl.exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        [Console]::OutputEncoding = $previousEncoding
+        $env:WSL_UTF8 = $previousWslUtf8
+    }
     [pscustomobject]@{ Code = $code; Text = (($output -join "`n") -replace '[\x00\uFEFF]', '') }
 }
 
@@ -62,7 +72,7 @@ function Install-DockerDesktop([string]$Architecture) {
     }
 }
 
-function Invoke-RepositorySetup([string]$Commit) {
+function Invoke-RepositorySetup([string]$Commit, [string]$Distribution) {
     $bootstrap = @'
 set -euo pipefail
 confirm() {
@@ -116,7 +126,7 @@ exec "$root/scripts/install-local.sh"
     # PowerShell 5.1 の引数引用処理でも Bash 本文と対話入力を分離する。
     $sourceText = $bootstrap.Replace('COMMIT_PLACEHOLDER', $Commit) -replace "`r", ''
     $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($sourceText))
-    & wsl.exe -d Ubuntu-24.04 --exec bash -c "source <(base64 -d <<<$payload)"
+    & wsl.exe -d $Distribution --exec bash -c "source <(base64 -d <<<$payload)"
     if ($LASTEXITCODE -ne 0) { throw "Ubuntu setup stopped ($LASTEXITCODE). Check its output and rerun after resolving the issue." }
 }
 
@@ -141,6 +151,47 @@ function Get-SupportedArchitecture {
     switch ($cpu.Architecture) { 9 { 'amd64' }; 12 { 'arm64' }; default { throw 'Unsupported Windows processor architecture.' } }
 }
 
+function Get-WslRegistrations {
+    $names = Invoke-WslCapture @('--list', '--all', '--quiet')
+    $listing = Invoke-WslCapture @('--list', '--all', '--verbose')
+    $failure = 'Could not determine the registered WSL distributions. Check wsl --list --verbose, then rerun.'
+    if ($names.Code -ne 0 -or $names.Text.Contains([char]0xFFFD)) { throw $failure }
+    if ([string]::IsNullOrWhiteSpace($names.Text)) {
+        # quiet は空の一覧を返し、verbose はディストリビューション未登録を報告する。
+        if ($listing.Code -ne 0 -and $listing.Text -match 'WSL_E_DEFAULT_DISTRO_NOT_FOUND\s*$') { return }
+        throw $failure
+    }
+    if ($listing.Code -ne 0) { throw $failure }
+    $rows = @($listing.Text -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Skip 1)
+    $registered = @($names.Text -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($rows.Count -ne $registered.Count -or @($registered | Sort-Object -Unique).Count -ne $registered.Count) {
+        throw $failure
+    }
+    foreach ($name in $registered) {
+        # 状態列の言語に依存せず、登録名と末尾の世代を照合する。
+        $pattern = '^\s*\*?\s*' + [regex]::Escape($name) + '\s{2,}\S+(?: \S+)*\s{2,}([12])\s*$'
+        $matchesForName = @($rows | Where-Object { $_ -match $pattern })
+        if ($matchesForName.Count -ne 1 -or $matchesForName[0] -notmatch $pattern) { throw $failure }
+        [pscustomobject]@{ Name = $name; Generation = [int]$Matches[1] }
+        $row = $matchesForName[0]
+        $rows = @($rows | Where-Object { $_ -cne $row })
+    }
+}
+
+function Test-Ubuntu2404([string]$Distribution) {
+    $info = Invoke-WslCapture @('-d', $Distribution, '--exec', 'cat', '/etc/os-release')
+    $ids = [regex]::Matches($info.Text, '(?m)^ID=([^\r\n]*)')
+    if ($info.Code -ne 0 -or $ids.Count -ne 1 -or $ids[0].Groups[1].Value -notmatch '^(?:[a-z0-9._-]+|"[a-z0-9._-]+")$') {
+        throw "Could not determine the OS of $Distribution. Finish any pending WSL setup and rerun."
+    }
+    if ($ids[0].Groups[1].Value.Trim('"') -cne 'ubuntu') { return $false }
+    $versions = [regex]::Matches($info.Text, '(?m)^VERSION_ID=([^\r\n]*)')
+    if ($versions.Count -ne 1 -or $versions[0].Groups[1].Value -notmatch '^(?:[0-9]+(?:\.[0-9]+)*|"[0-9]+(?:\.[0-9]+)*")$') {
+        throw "Could not determine the Ubuntu version of $Distribution. Check /etc/os-release and rerun."
+    }
+    return $versions[0].Groups[1].Value.Trim('"') -ceq '24.04'
+}
+
 function Start-LocalInstall([string]$Commit) {
     if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Provide -Revision with the full lowercase commit SHA used to download this script.' }
     $architecture = Get-SupportedArchitecture
@@ -157,40 +208,55 @@ function Start-LocalInstall([string]$Commit) {
         return
     }
     $wslVersion = [version]$Matches[1]
-    $listing = Invoke-WslCapture @('--list', '--verbose')
-    $registered = $listing.Text -match '(?m)^\s*\*?\s*Ubuntu-24\.04\s+.*?\s+([12])\s*$'
-    if ($registered -and $Matches[1] -eq '1') {
-        throw 'Ubuntu-24.04 uses WSL 1. Back it up and review wsl --set-version Ubuntu-24.04 2 before converting it manually.'
+    $registered = @(Get-WslRegistrations)
+    $ubuntu = @(foreach ($entry in $registered) {
+        if ($entry.Name -notin @('docker-desktop', 'docker-desktop-data') -and (Test-Ubuntu2404 $entry.Name)) { $entry }
+    })
+    $compatible = @($ubuntu | Where-Object Generation -eq 2)
+    if ($compatible.Count -eq 0 -and $ubuntu.Count -gt 0) {
+        $names = $ubuntu.Name -join ', '
+        throw "$names uses WSL 1. Back up the distribution and review manual WSL 2 conversion before rerunning."
     }
-    if (-not $registered) {
-        $names = Invoke-WslCapture @('--list', '--quiet')
-        if ($names.Text -match '(?m)^\s*Ubuntu-24\.04\s*$' -or ($names.Code -ne 0 -and $listing.Code -eq 0)) {
-            throw 'Ubuntu-24.04 is registered but its WSL generation could not be determined. Check wsl --list --verbose.'
-        }
-    }
-    $minimum = if ($registered) { [version]'2.1.5' } else { [version]'2.4.10' }
+    $minimum = if ($compatible.Count -gt 0) { [version]'2.1.5' } else { [version]'2.4.10' }
     if ($wslVersion -lt $minimum) {
         Confirm-Phase "Update WSL $wslVersion to meet the requirement ($minimum)? Windows may request administrator approval."
         Invoke-WslAdmin @('--update')
         return
     }
-    if (-not $registered) {
+    if ($compatible.Count -gt 1) {
+        Write-Host 'Select an existing Ubuntu 24.04 (WSL 2) distribution:'
+        for ($i = 0; $i -lt $compatible.Count; $i++) {
+            Write-Host ('{0}. {1}' -f ($i + 1), $compatible[$i].Name)
+        }
+        $choice = 0
+        if (-not [int]::TryParse((Read-Host 'Distribution number (Enter to cancel)'), [ref]$choice) -or
+            $choice -lt 1 -or $choice -gt $compatible.Count) {
+            throw 'No valid Ubuntu distribution was selected. Rerun to choose an existing distribution.'
+        }
+        $distribution = $compatible[$choice - 1].Name
+    } elseif ($compatible.Count -eq 1) {
+        $distribution = $compatible[0].Name
+    } else {
+        $distribution = 'Ubuntu-24.04'
+        if ($registered.Name -contains $distribution) {
+            throw "$distribution is already registered with an unsupported OS. The existing distribution was preserved."
+        }
         Confirm-Phase 'Install Ubuntu 24.04 LTS in WSL?'
-        & wsl.exe --install -d Ubuntu-24.04 --no-launch
+        & wsl.exe --install -d $distribution --no-launch
         if ($LASTEXITCODE -ne 0) { throw "Ubuntu installation failed ($LASTEXITCODE). Resolve WSL or reboot prompts, then rerun." }
-        $installed = Invoke-WslCapture @('--list', '--verbose')
-        if ($installed.Code -ne 0 -or $installed.Text -notmatch '(?m)^\s*\*?\s*Ubuntu-24\.04\s+.*?\s+2\s*$') {
-            throw 'Ubuntu-24.04 is not confirmed as WSL 2. Check wsl --list --verbose and any reboot prompt, then rerun.'
+        $installed = @(Get-WslRegistrations | Where-Object Name -eq $distribution)
+        if ($installed.Count -ne 1 -or $installed[0].Generation -ne 2) {
+            throw "$distribution is not confirmed as WSL 2. Check wsl --list --verbose and any reboot prompt, then rerun."
         }
         Write-Host 'Create the Ubuntu user in the interactive shell, then type exit to return here.'
-        & wsl.exe -d Ubuntu-24.04
+        & wsl.exe -d $distribution
         if ($LASTEXITCODE -ne 0) { throw 'Ubuntu startup failed. Finish the installer or reboot, then rerun.' }
+        if (-not (Test-Ubuntu2404 $distribution)) { throw "$distribution is not Ubuntu 24.04 LTS." }
     }
-    $info = Invoke-WslCapture @('-d', 'Ubuntu-24.04', '--exec', 'cat', '/etc/os-release')
-    $uid = Invoke-WslCapture @('-d', 'Ubuntu-24.04', '--exec', 'id', '-u')
-    if ($info.Code -ne 0 -or $info.Text -notmatch '(?m)^ID=ubuntu\s*$' -or $info.Text -notmatch '(?m)^VERSION_ID="?24\.04"?\s*$' -or
-        $uid.Code -ne 0 -or $uid.Text.Trim() -notmatch '^[1-9][0-9]*$') {
-        throw 'Open Ubuntu-24.04 from Start, finish initial user setup and use a normal Ubuntu 24.04 user, then rerun.'
+    Write-Host "Selected WSL distribution: $distribution (Ubuntu 24.04, WSL 2)"
+    $uid = Invoke-WslCapture @('-d', $distribution, '--exec', 'id', '-u')
+    if ($uid.Code -ne 0 -or $uid.Text.Trim() -notmatch '^[1-9][0-9]*$') {
+        throw "Open $distribution, finish initial user setup and use a normal Ubuntu 24.04 user, then rerun."
     }
     $docker = Find-DockerDesktop
     if (-not $docker) {
@@ -205,7 +271,7 @@ function Start-LocalInstall([string]$Commit) {
         Confirm-Phase 'Start Docker Desktop? Review its license prompt yourself if shown.'
         Start-Process -FilePath $docker
     }
-    Write-Host 'Docker Desktop may request license acceptance or WSL integration. Enable Ubuntu-24.04 under Settings > Resources > WSL Integration.'
+    Write-Host "Docker Desktop may request license acceptance or WSL integration. Enable $distribution under Settings > Resources > WSL Integration."
     $dockerProbe = @'
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG;
 test -S /var/run/docker.sock &&
@@ -216,9 +282,9 @@ test -S /var/run/docker.sock &&
     $probe = $dockerProbe.Trim() -replace '\s*\r?\n\s*', ' '
     $end = [DateTime]::UtcNow.AddSeconds(90)
     do {
-        $ready = Invoke-WslCapture @('-d', 'Ubuntu-24.04', '--exec', 'bash', '-c', $probe)
+        $ready = Invoke-WslCapture @('-d', $distribution, '--exec', 'bash', '-c', $probe)
         if ($ready.Code -eq 0) {
-            Invoke-RepositorySetup $Commit
+            Invoke-RepositorySetup $Commit $distribution
             return
         }
         Start-Sleep -Seconds 2
