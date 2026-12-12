@@ -93,10 +93,23 @@ class SqlInitializationConfiguration {
                     AND nspname NOT IN ('public', 'information_schema')
                 )
                 """);
-        if (requireEmpty && existingPostgres) {
-          throw new IllegalStateException("Local initialization requires an empty database.");
-        }
         if (requireEmpty) {
+          // 明示的な初期化では、ローカルランチャーと同じ条件で既存オブジェクトを拒否する。
+          if (existingPostgres
+              || query(
+                  """
+                  SELECT EXISTS (
+                    SELECT FROM pg_proc p JOIN pg_namespace n ON p.pronamespace = n.oid
+                    WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+                    UNION ALL SELECT FROM pg_extension WHERE extname <> 'plpgsql'
+                    UNION ALL SELECT FROM pg_event_trigger
+                    UNION ALL
+                    SELECT FROM pg_type t JOIN pg_namespace n ON t.typnamespace = n.oid
+                    WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+                  )
+                  """)) {
+            throw new IllegalStateException("Local initialization requires an empty database.");
+          }
           // Publish the marker before Hibernate starts, without releasing the transaction lock.
           try (var markerConnection = dataSource.getConnection();
               var statement = markerConnection.createStatement()) {

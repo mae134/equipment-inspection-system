@@ -1,0 +1,38 @@
+name: equipment-inspection-full
+
+services:
+  app:
+    build:
+      context: .
+      target: compose-local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_JPA_SHOW_SQL: "false"
+      SERVER_ADDRESS: 0.0.0.0
+      DB_URL: jdbc:postgresql://postgres:5432/equipment_inspection
+      DB_USERNAME: equipment_user
+      DB_PASSWORD: ${FULL_DB_PASSWORD:?Set FULL_DB_PASSWORD in .env.full}
+      APP_SEED_DEMO_DATA: ${APP_SEED_DEMO_DATA-true}
+    ports:
+      - "127.0.0.1:${FULL_APP_PORT:-8081}:8080"
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: equipment_inspection
+      POSTGRES_USER: equipment_user
+      POSTGRES_PASSWORD: ${FULL_DB_PASSWORD:?Set FULL_DB_PASSWORD in .env.full}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "equipment_user", "-d", "equipment_inspection"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-data:
