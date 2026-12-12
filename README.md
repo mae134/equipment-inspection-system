@@ -74,7 +74,8 @@ Pull Requestのマージ後は、以下の手順でローカル環境を整理�
 
 ### アプリケーション起動
 
-初回セットアップと通常起動の手順は、[ローカル開発環境の構築・起動手順](docs/development/local-setup.md)を参照してください。
+- アプリケーションと PostgreSQL をまとめて起動する場合は、[Docker Compose セットアップ](docs/development/full-compose.md)を参照してください。
+- アプリケーションをホスト側で実行・デバッグする場合は、[ローカル開発環境の構築・起動手順](docs/development/local-setup.md)を参照してください。
 
 ### テスト実行
 
