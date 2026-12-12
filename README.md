@@ -1,3 +1,24 @@
+# 設備点検管理システム
+
+設備情報、点検項目、点検結果および点検履歴を管理するWebアプリケーションです。
+
+## アプリケーションを試す
+
+Windows 11 と Docker Desktop を使用して、ローカル環境でアプリケーションを起動できます。
+
+Java、Maven、Git、PostgreSQL の個別インストールは不要です。
+
+**[セットアップ・動作確認手順はこちら](docs/development/local-setup.md)**
+
+## 開発者向けセットアップ
+
+開発目的に応じて、以下の起動方式を選択できます。
+
+| 起動方式                    | 説明                                           | 手順                                                   |
+| --------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| 全体 Docker Compose（推奨） | アプリとDBをまとめて起動する                   | [セットアップ手順](docs/development/full-compose.md)   |
+| DB専用 Docker Compose       | DBをDockerで起動し、アプリをホスト側で実行する | [セットアップ手順](docs/development/docker-compose.md) |
+
 ## Git運用
 
 このリポジトリでは、以下のGitフローを採用しています。
@@ -72,11 +93,6 @@ Pull Requestのマージ後は、以下の手順でローカル環境を整理�
 
 ## 開発
 
-### アプリケーション起動
-
-- アプリケーションと PostgreSQL をまとめて起動する場合は、[Docker Compose セットアップ](docs/development/full-compose.md)を参照してください。
-- アプリケーションをホスト側で実行・デバッグする場合は、[ローカル開発環境の構築・起動手順](docs/development/local-setup.md)を参照してください。
-
 ### テスト実行
 
 ```bash
@@ -91,10 +107,10 @@ Pull Requestのマージ後は、以下の手順でローカル環境を整理�
 
 ## ユーザー運用
 
-| 操作 | スクリプト | 手順 |
-| --- | --- | --- |
+| 操作         | スクリプト                    | 手順                                                                      |
+| ------------ | ----------------------------- | ------------------------------------------------------------------------- |
 | ユーザー登録 | `scripts/user/create-user.sh` | [User Registration Runbook](docs/operations/user-registration-runbook.md) |
-| ユーザー削除 | `scripts/user/delete-user.sh` | [User Deletion Runbook](docs/operations/user-deletion-runbook.md) |
+| ユーザー削除 | `scripts/user/delete-user.sh` | [User Deletion Runbook](docs/operations/user-deletion-runbook.md)         |
 
 ## コード品質
 
