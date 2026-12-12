@@ -1,6 +1,6 @@
 # Docker Compose でアプリケーションを起動する
 
-Docker Desktop で Spring Boot と PostgreSQL をまとめて起動できます。操作には Windows PowerShell または WSL（Ubuntu の Bash）を使います。PowerShell で操作する場合、個別の Ubuntu は不要です。どちらもホスト側に Java、Maven、PostgreSQL クライアントを導入する必要はありません。
+開発者向けの標準手順です。Docker Desktop で Spring Boot と PostgreSQL をまとめて起動できます。初めて Windows でアプリを試す方は [セットアップと動作確認](local-setup.md) を参照してください。操作には Windows PowerShell または WSL（Ubuntu の Bash）を使います。PowerShell で操作する場合、個別の Ubuntu は不要です。どちらもホスト側に Java、Maven、PostgreSQL クライアントを導入する必要はありません。
 
 Docker Desktop を Linux コンテナーモードで起動し、リポジトリを取得しておきます。初回はイメージと Maven の依存関係の取得にインターネット接続が必要です。ループバック公開のため、Docker Engine 28.0.0 以降を使います。 [Docker Desktop の WSL 2 バックエンド](https://docs.docker.com/desktop/features/wsl/)・[Docker のポート公開仕様](https://docs.docker.com/engine/network/port-publishing/)
 
@@ -21,7 +21,7 @@ WSL で操作する場合は、Docker Desktop の `Settings → Resources → WS
    # FULL_APP_PORT=8081
    ```
 
-2. 使用する端末で共通引数を設定します。新しい端末を開いたときにも設定します。
+2. 使用する端末で共通引数を設定します。新しい端末を開いたときにも設定します。既存の `.env` は [DB 専用環境](docker-compose.md) で使用するため、この手順では `.env.full` を使用します。
 
    **Windows PowerShell**
 
@@ -95,7 +95,7 @@ DB データはプロジェクト専用の名前付きボリュームに保存�
 - **DB の認証エラー** — 初回に設定した `FULL_DB_PASSWORD` を確認します。設定ファイルのパスワードを書き換えても、既存ボリュームの DB パスワードは変わりません。
 - **初期化の中断** — ログを確認し、元の DB ボリュームを保全します。既存 DB への初期化の再実行は拒否されます。空の環境でやり直す場合は、別のプロジェクト名とポートを選びます。 [復旧時の注意](docker-compose.md#54-初期化が中断された場合)
 - **合成データ** — 初回は既定で有効です。不要な場合は初期化前に `.env.full` に `APP_SEED_DEMO_DATA=false` を追加します。開発用アカウントは作成されます。通常起動では既存データへの再投入は行われません。
-- **既存の DB 専用環境** — `compose.yaml` は従来の手順で利用できます。全体構成の操作には上記の共通引数を使い、別の取得先で全体構成を並行起動する場合は、異なるプロジェクト名と公開ポートを選びます。 [DB 専用環境の技術ガイド](docker-compose.md)
+- **プロジェクトの分離** — 全体構成の操作には上記の共通引数を使います。別の取得先で並行起動する場合は、異なるプロジェクト名と公開ポートを選びます。同名のコンテナやボリュームの所有元が分からない場合は操作を止めます。DB 専用の `compose.yaml` は引き続き利用できます。 [DB 専用環境の技術ガイド](docker-compose.md)
 
 ## 動作確認
 
@@ -119,6 +119,12 @@ DB データはプロジェクト専用の名前付きボリュームに保存�
 
 2026-12-12 JST に、新しい Compose プロジェクトと専用ボリュームで、初回初期化の終了コード `0`、起動、状態・ログ表示、停止・再起動、再ビルド、ボリュームを残した `down` と再起動を確認しました。ログイン URL は HTTP 200 を返し、再起動後も開発用ユーザーと合成設備の件数は変わりませんでした。
 
+### Issue #3 の最終手順の確認
+
+2026-12-12 JST に、検証用ソース ZIP を Windows に展開し、専用プロジェクトで PowerShell の初期化、終了コード `0`、起動、Windows からのログイン URL の HTTP 200 を確認しました。HTTP フォームで両ロールのログイン、デモ設備の表示、設備の登録と詳細、点検の登録と履歴・詳細、INSPECTOR の権限外アクセスに対する HTTP 403 を確認しました。PowerShell で停止・再起動した後、同じプロジェクトを WSL で停止・再ビルド・起動し、初期化を繰り返さずに設備と点検データが保持されることを確認しました。
+
+全体 Compose の設定、Dockerfile、初期化処理は Issue #180 の統合時から変えていません。認証失敗、再初期化、中断マーカーの拒否と既定 Dockerfile ターゲットの確認は、Issue #180 の検証結果を使用しています。
+
 ### 未検証
 
-同じ稼働中の Compose プロジェクトを PowerShell と WSL の間で切り替える操作、個別の Ubuntu が未登録の Windows、新規 Windows への Docker Desktop 導入、AWS 実環境でのデプロイは未検証です。
+今回の検証ではローカルで作成したソース ZIP を使用しました。公開版の GitHub ZIP の取得、Windows エクスプローラーとメモ帳での一連の GUI 操作、個別の Ubuntu が未登録の Windows、新規 Windows への Docker Desktop 導入、AWS 実環境でのデプロイは未検証です。
