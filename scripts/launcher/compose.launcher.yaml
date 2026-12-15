@@ -1,0 +1,20 @@
+x-launcher-labels: &launcher-labels
+  io.equipment-inspection.launcher.owner: ${LOCAL_LAUNCHER_OWNER:?Launcher owner is required}
+  io.equipment-inspection.launcher.project: ${LOCAL_LAUNCHER_PROJECT:?Launcher project is required}
+
+services:
+  app:
+    image: ${LOCAL_LAUNCHER_PROJECT}:app
+    labels: *launcher-labels
+    build:
+      labels: *launcher-labels
+  postgres:
+    labels: *launcher-labels
+
+networks:
+  default:
+    labels: *launcher-labels
+
+volumes:
+  postgres-data:
+    labels: *launcher-labels
