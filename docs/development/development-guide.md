@@ -28,7 +28,7 @@ chore/*
 
 > **注意**
 >
-> `feature/*`、`fix/*`、`chore/*` ブランチから `main` へ直接Pull Requestを作成してはいけません。  
+> `feature/*`、`fix/*`、`chore/*` ブランチから `main` へ直接Pull Requestを作成してはいけません。\
 > 必ず一度 `dev` ブランチへマージした後、`dev` から `main` へPull Requestを作成してください。
 
 ## ブランチ保護
