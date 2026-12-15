@@ -6,6 +6,7 @@ $projectLabel = 'io.equipment-inspection.launcher.project'
 $kinds = 'container', 'network', 'volume', 'image'
 $owned = @{}
 $stage = 'prepare'
+$dockerEndpoint = 'npipe:////./pipe/docker_engine'
 $message = '起動用のファイルを確認できませんでした。ZIP をすべて展開してから実行してください。'
 $mutex = $null
 $locked = $false
@@ -16,7 +17,7 @@ function Set-Step($name, $failure) {
 }
 function Invoke-Docker {
     $ErrorActionPreference = 'Continue'
-    & docker.exe --context default @args 2>$null
+    & docker.exe --host $dockerEndpoint @args 2>$null
 }
 function Invoke-Compose {
     $compose = @('compose', '--project-directory', $root, '-p', $project, '--env-file', $config,
@@ -131,7 +132,7 @@ function Get-DatabaseState {
     $probe = 'IFS= read -r PGPASSWORD || exit 1; export PGPASSWORD; PGREQUIREAUTH=scram-sha-256 PGCONNECT_TIMEOUT=5 exec psql -X -w -At -v ON_ERROR_STOP=1 -h postgres -U equipment_user -d equipment_inspection'
     $result = & {
         $ErrorActionPreference = 'Continue'
-        ($password + [char]10 + $sql) | & docker.exe --context default exec -i "$project-postgres-1" sh -c $probe 2>$null
+        ($password + [char]10 + $sql) | & docker.exe --host $dockerEndpoint exec -i "$project-postgres-1" sh -c $probe 2>$null
     }
     if ($LASTEXITCODE -ne 0) { throw $message }
     if ($result -eq 'interrupted') {
@@ -207,7 +208,7 @@ function Start-Environment {
         Set-Step start-app 'アプリケーションを起動できませんでした。開発担当者にご連絡ください。'
         $output = & {
             $ErrorActionPreference = 'Continue'
-            & docker.exe --context default container start "$project-app-1" 2>&1
+            & docker.exe --host $dockerEndpoint container start "$project-app-1" 2>&1
         }
         if ($LASTEXITCODE -eq 0) { break }
         if (($output -join ' ') -notmatch 'address already in use|port is already allocated|ports are not available') {
@@ -313,6 +314,11 @@ try {
         [Environment]::SetEnvironmentVariable($name, $null)
     }
     $env:COMPOSE_REMOVE_ORPHANS = 'false'
+    foreach ($name in 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS',
+            'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'BUILDKIT_HOST', 'BUILDX_CONFIG') {
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
+    $env:BUILDX_BUILDER = 'default'
     $phase = 'new'
     if (Test-Path -LiteralPath $config) {
         Set-Step settings 'このフォルダーの設定を確認できませんでした。開発担当者にご連絡ください。'
@@ -332,6 +338,12 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $dockerBin 'docker.exe'))) { throw $message }
         $env:Path = "$dockerBin;$env:Path"
     }
+    Set-Step docker-endpoint 'ローカル Docker の接続先を確認できませんでした。Docker Desktop のインストールと設定を確認してください。'
+    $endpoint = & docker.exe --context default context inspect default --format '{{.Endpoints.docker.Host}}' 2>$null
+    if ($LASTEXITCODE -ne 0) { throw $message }
+    Set-Step docker-endpoint 'このランチャーは Windows 上の Docker Desktop のローカル接続先（docker_engine）にのみ対応しています。'
+    if ($endpoint -cne $dockerEndpoint) { throw $message }
+    Set-Step docker 'Docker Desktop を起動してから、もう一度お試しください。'
     $engine = Invoke-Docker info --format '{{.OSType}} {{.ServerVersion}}'
     if ($LASTEXITCODE -ne 0) { throw $message }
     Set-Step docker-version '対応する Docker Desktop が必要です。開発者向けガイドを確認してください。'

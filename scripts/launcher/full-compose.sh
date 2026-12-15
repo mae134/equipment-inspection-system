@@ -6,6 +6,7 @@ CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 root=$(pwd -P)
 action=$1
 stage=prepare
+readonly docker_endpoint=unix:///var/run/docker.sock
 owner_label=io.equipment-inspection.launcher.owner
 project_label=io.equipment-inspection.launcher.project
 binding_format='{{range .HostConfig.PortBindings}}{{range .}}{{println .HostIp .HostPort}}{{end}}{{end}}'
@@ -20,7 +21,7 @@ fail() {
   exit 1
 }
 
-docker_local() { docker --context default "$@"; }
+docker_local() { docker --host "$docker_endpoint" "$@"; }
 compose() {
   docker_local compose --project-directory "$root" -p "$project" --env-file "$config" \
     -f compose.full.yaml -f scripts/launcher/compose.launcher.yaml "$@"
@@ -309,6 +310,9 @@ flock -n 9 || fail 'このフォルダーで別の操作が進行中です。完
 unset FULL_DB_PASSWORD FULL_APP_PORT APP_SEED_DEMO_DATA LOCAL_LAUNCHER_OWNER LOCAL_LAUNCHER_PROJECT LOCAL_LAUNCHER_STATE
 for variable in "${!COMPOSE_@}"; do unset "$variable"; done
 export COMPOSE_REMOVE_ORPHANS=false
+unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+unset BUILDKIT_HOST BUILDX_CONFIG
+export BUILDX_BUILDER=default
 if [[ -e $config || -L $config ]]; then
   stage=settings
   read_settings || fail 'このフォルダーの設定を確認できませんでした。開発担当者にご連絡ください。'
@@ -320,6 +324,11 @@ if [[ $action == start && $phase != ready ]]; then
   fail '先に setup-local-environment.sh を実行してください。'
 fi
 printf 'Docker を確認しています…\n'
+stage=docker-endpoint
+endpoint=$(docker --context default context inspect default --format '{{.Endpoints.docker.Host}}' 2>/dev/null) ||
+  fail 'ローカル Docker の接続先を確認できませんでした。Docker のインストールと設定を確認してください。'
+[[ $endpoint == "$docker_endpoint" ]] ||
+  fail 'このランチャーは /var/run/docker.sock のローカル Docker にのみ対応しています。'
 stage=docker
 engine=$(docker_local info --format '{{.OSType}} {{.ServerVersion}}' 2>/dev/null) ||
   fail 'Docker を起動してから、もう一度お試しください。'
