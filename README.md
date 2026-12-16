@@ -1,25 +1,73 @@
 # 設備点検管理システム
 
+**Equipment Inspection System**
+
+![Java 21](https://img.shields.io/badge/Java-21-38618C?style=flat)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-38618C?style=flat)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-38618C?style=flat)
+![Docker](https://img.shields.io/badge/Docker-38618C?style=flat)
+![AWS](https://img.shields.io/badge/AWS-38618C?style=flat)
+![Terraform](https://img.shields.io/badge/Terraform-38618C?style=flat)
+
 ## システム概要
 
 工場設備の情報、点検項目、点検結果を一元管理する Web アプリケーションです。設備管理者が設備と判定基準を登録し、点検担当者が測定値や確認結果を記録します。どちらの利用者も設備ごとの点検履歴を参照できます。
 
-## 開発背景・目的
+管理者ダッシュボード（合成デモデータ）
 
-設備台帳と点検記録を別々に管理すると、対象設備の過去の結果を探したり、担当者ごとの判定をそろえたりする手間がかかります。設備、点検項目、履歴をひも付け、事前に設定した基準で判定することで、記録から振り返りまでを同じ画面の流れで行えるようにしました。
+![設備検索と新規登録ボタンがある管理者ダッシュボード](docs/images/screenshots/dashboard-admin.png)
+
+[アプリを試す](#アプリを試す) · [主要機能](#主要機能) · [技術的な工夫](#技術的な工夫)
+
+## アプリを試す
+
+Docker Compose がアプリとデータベースをまとめて起動するため、**Java と PostgreSQL を個別にインストールする必要はありません。**
+
+### Windows で試す
+
+**実行前に**、Windows 11 が Docker Desktop の公式動作要件を満たすことを確認してください。Linux コンテナーモード、Docker Engine 28 以降、対応する Docker Compose が必要です。管理端末では導入の可否と契約を管理者に確認してください。 [Windows 版の公式動作要件](https://docs.docker.com/desktop/setup/install/windows-install/)・[対応バージョン](docs/development/full-compose-technical-guide.md#実行環境)
+
+<details>
+<summary>Docker Desktop の導入権限と利用条件</summary>
+
+インストール方法や初回設定によっては管理者権限が必要です。Docker Desktop は組織や利用目的によって有料契約が必要です。 [Windows 版の導入手順と権限](https://docs.docker.com/desktop/setup/install/windows-install/)・[Docker Desktop の利用条件](https://docs.docker.com/subscription-billing/desktop-license/)
+
+</details>
+
+1. Docker Desktop をインストールして起動します。
+2. GitHub の **Code → Download ZIP** から ZIP をダウンロードし、すべて展開します。
+3. 展開先の `windows` フォルダーを開き、`setup-local-environment.bat` をダブルクリックして完了を待ちます。
+
+   > Windows のセキュリティ警告が表示されたら、本リポジトリから取得したファイルであることを確認し、信頼できる場合は「実行」を選択してください。
+
+4. 同じフォルダーの `start-local-environment.bat` をダブルクリックします。準備ができるとログイン画面が開きます。
+5. **[ログインと動作確認（テストアカウント）](docs/development/local-setup.md#ログインして試す)** に記載されているアカウントでログインします。
+
+### 停止・再起動・削除
+
+停止しても登録データは残ります。削除を確認すると、このフォルダー専用の環境と登録データが削除され、元に戻せません。
+
+<details>
+<summary>停止・再起動・削除の操作手順</summary>
+
+展開先の `windows` フォルダーから、以下の操作を行えます。
+
+| 操作   | ダブルクリックするファイル     |
+| ------ | ------------------------------ |
+| 停止   | `stop-local-environment.bat`   |
+| 再起動 | `start-local-environment.bat`  |
+| 削除   | `remove-local-environment.bat` |
+
+</details>
 
 ## 主要機能
 
-| 機能 | 操作 |
-| --- | --- |
-| 設備管理 | 設備を検索・閲覧できます。管理者は設備の登録・編集ができます。 |
-| 点検項目の設定 | 管理者が設備ごとに点検項目を設定し、数値の上下限や「はい／いいえ」の正常条件を登録します。 |
-| 点検記録 | 点検担当者が測定値や確認結果を入力します。システムが設定済みの条件に従って項目ごとに判定します。 |
-| 点検履歴 | 設備ごとの点検日時、担当者、項目別の入力値や判定を確認できます。 |
+- **設備管理** — 設備を検索し、設置場所などの基本情報を確認できます。管理者は設備の登録・編集ができます。
+- **点検管理** — 管理者が設備ごとに点検項目と正常条件を設定し、点検担当者が測定値や確認結果を記録します。入力結果は設定に基づいて自動判定されます。
+- **履歴管理** — 設備ごとに点検日時や担当者を確認し、過去の入力値と判定を振り返れます。
+- **権限管理** — 管理者は設備や点検項目を管理し、点検担当者は設備一覧から点検を記録できます。どちらも設備と履歴を閲覧できます。
 
 ## 画面紹介
-
-設備や点検結果には合成デモデータを使用しています。
 
 ### 認証
 
@@ -31,17 +79,17 @@
 
 両ロールのダッシュボードで設備を検索し、詳細や履歴を開けます。管理者（ADMIN）の画面には「新規登録」があり、設備詳細から設備の編集や点検項目の設定へ進めます。点検担当者（INSPECTOR）の画面には、設備ごとの「点検する」があります。
 
-| 管理者（ADMIN） | 点検担当者（INSPECTOR） |
-| --- | --- |
-| ![新規登録ボタンがある管理者の設備一覧](docs/images/screenshots/dashboard-admin.png) | ![設備ごとに点検するリンクがある点検担当者の設備一覧](docs/images/screenshots/dashboard-inspector.png) |
+![設備ごとに点検するリンクがある点検担当者の設備一覧](docs/images/screenshots/dashboard-inspector.png)
+
+管理者の画面は [冒頭のスクリーンショット](#システム概要) に掲載しています。
 
 ### 設備管理
 
 登録画面で設備コードや設置場所などを入力します。詳細画面では登録内容を確認し、権限に応じた操作へ進みます。
 
-| 設備登録 | 設備詳細 |
-| --- | --- |
-| ![設備コード、設備名、設置場所などを入力する設備登録画面](docs/images/screenshots/equipment-create.png) | ![設備の基本情報と関連操作へのリンクがある設備詳細画面](docs/images/screenshots/equipment-detail.png) |
+![設備コード、設備名、設置場所などを入力する設備登録画面](docs/images/screenshots/equipment-create.png)
+
+![設備の基本情報と関連操作へのリンクがある設備詳細画面](docs/images/screenshots/equipment-detail.png)
 
 ### 点検管理
 
@@ -53,9 +101,13 @@
 
 履歴一覧で点検日時と担当者を確認し、詳細を開いて項目ごとの記録と判定を参照します。
 
-| 点検履歴一覧 | 点検履歴詳細 |
-| --- | --- |
-| ![設備ごとの点検日時と点検者が並ぶ履歴一覧](docs/images/screenshots/inspection-history.png) | ![項目ごとの入力値と正常・異常の判定を表示する履歴詳細](docs/images/screenshots/inspection-history-detail.png) |
+![設備ごとの点検日時と点検者が並ぶ履歴一覧](docs/images/screenshots/inspection-history.png)
+
+![項目ごとの入力値と正常・異常の判定を表示する履歴詳細](docs/images/screenshots/inspection-history-detail.png)
+
+## 開発背景・目的
+
+設備台帳と点検記録を別々に管理すると、対象設備の過去の結果を探したり、担当者ごとの判定をそろえたりする手間がかかります。設備、点検項目、履歴をひも付け、事前に設定した基準で判定することで、記録から振り返りまでを同じ画面の流れで行えるようにしました。
 
 ## 使用技術
 
@@ -88,39 +140,6 @@
 - **自動テスト**では、ロールによるアクセス制御、設備の登録・編集、点検結果の判定や保存、DB 初期化時の設定などを確認します。ランチャーの接続先選択やホスト起動にはシェルの回帰テストがあります。
 - **GitHub Actions** では、変更対象に応じて Spotless と Maven の `verify`、または Terraform の書式・構成チェックを実行します。AWS 向けには、対象変更が `main` に入った際などに、ECS サービスの稼働を確認し、条件を満たした場合にイメージを ECR に登録して ECS を更新するワークフローがあります。 [CI/CD の設計](docs/design/07-ci-cd-overview.md)
 - **開発は GitHub Issue を起点**とし、必要に応じて設計を確認してから実装・検証します。Pull Request で変更と検証結果を共有し、レビューと CI を経て `dev` に統合します。 [開発フロー](docs/development/development-guide.md#開発フロー)
-
-## Windows で試す
-
-1. Windows 11 が公式の動作要件を満たしていることを確認し、Docker Desktop をインストールして起動します。インストール方法や初回設定によっては管理者権限が必要です。Docker Desktop は組織や利用目的によって有料契約が必要です。職場などの管理されたパソコンでは、導入の可否と契約を管理者に確認してください。 [Windows 版の導入手順と権限](https://docs.docker.com/desktop/setup/install/windows-install/)・[Docker Desktop の利用条件](https://docs.docker.com/subscription-billing/desktop-license/)
-
-   Docker Desktop は Linux コンテナーモードで使用します。Docker Engine 28 以降と対応する Docker Compose が必要です。 [対応条件](docs/development/full-compose-technical-guide.md#実行環境)
-2. GitHub の **Code → Download ZIP** から ZIP をダウンロードし、すべて展開します。
-3. 展開先の `windows` フォルダーを開きます。
-4. `setup-local-environment.bat` をダブルクリックし、完了を待ちます。
-
-   > **注意**
-   >
-   > Windows のセキュリティ警告が表示される場合があります。
-   > 本リポジトリから取得したファイルであることを確認し、
-   > 信頼できる場合は「実行」を選択してください。
-
-5. `start-local-environment.bat` をダブルクリックします。準備ができるとログイン画面が開きます。
-6. [ログインと動作確認](docs/development/local-setup.md) に記載されているテストアカウントでログインします。
-
-### 停止・再起動・削除
-
-展開先の `windows` フォルダーから、以下の操作を行えます。
-
-| 操作   | ダブルクリックするファイル     |
-| ------ | ------------------------------ |
-| 停止   | `stop-local-environment.bat`   |
-| 再起動 | `start-local-environment.bat`  |
-| 削除   | `remove-local-environment.bat` |
-
-停止しても登録データは保持されます。
-削除を確認すると、このフォルダー専用の環境とその登録データが削除されます。
-
-削除した登録データは元に戻せません。
 
 ## 関連ドキュメント
 
