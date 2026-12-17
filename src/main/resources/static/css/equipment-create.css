@@ -1,0 +1,57 @@
+/* 設備登録・編集画面の基本設定 */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  max-width: var(--content-width-wide);
+  margin: 40px auto;
+  padding: 0 var(--space-6);
+  background: var(--color-background);
+  color: var(--color-text);
+  line-height: 1.6;
+}
+
+/* フォームのレイアウト */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+
+/* グリッド内のフォーム項目 */
+.form-grid .ui-form-field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+/* 横幅全体を使用するフォーム項目 */
+.form-group-full {
+  grid-column: 1 / -1;
+}
+
+/* 入力補足説明・エラーメッセージ */
+.form-grid .ui-field-hint,
+.form-grid .ui-field-error {
+  margin: 0;
+}
+
+/* 備考入力欄 */
+.form-grid textarea.ui-input {
+  min-height: 120px;
+  resize: vertical;
+}
+
+/* フォーム操作ボタンの区切り */
+.ui-form-actions {
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+/* スマートフォン対応 */
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-5);
+  }
+}

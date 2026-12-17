@@ -1,224 +1,234 @@
-## Git運用
+# 設備点検管理システム
 
-このリポジトリでは、以下のGitフローを採用しています。
+**Equipment Inspection System**
 
-```text
-feature/*
-fix/*
-chore/*
-      │
-      ▼
-     dev
-      │
-      ▼
-     main
-```
+![Java 21](https://img.shields.io/badge/Java-21-38618C?style=flat)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-38618C?style=flat)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-38618C?style=flat)
+![Docker](https://img.shields.io/badge/Docker-38618C?style=flat)
+![AWS](https://img.shields.io/badge/AWS-38618C?style=flat)
+![Terraform](https://img.shields.io/badge/Terraform-38618C?style=flat)
 
-### 開発フロー
+## システム概要
 
-1. `dev` ブランチから作業ブランチを作成します。
-2. 作業ブランチで実装・テストを行います。
-3. `dev` ブランチ宛てにPull Requestを作成します。
-4. GitHub ActionsによるCIが成功したことを確認します。
-5. レビュー完了後、`dev` ブランチへマージします。
-6. リリース時に `dev` から `main` へPull Requestを作成します。
-7. レビューおよびCI成功後、`main` へマージします。
+工場設備の情報、点検項目、点検結果を一元管理する Web アプリケーションです。
 
-> **注意**
->
-> `feature/*`、`fix/*`、`chore/*` ブランチから `main` へ直接Pull Requestを作成してはいけません。  
-> 必ず一度 `dev` ブランチへマージした後、`dev` から `main` へPull Requestを作成してください。
+管理者は設備と点検基準を整備し、点検担当者は現場での点検結果を記録します。どちらも設備ごとの点検履歴を確認できます。
 
-## ブランチ保護
+管理者ダッシュボード（合成デモデータ）
 
-### main
+![設備検索と新規登録ボタンがある管理者ダッシュボード](docs/images/screenshots/dashboard-admin.png)
 
-- 直接Pushを禁止する
-- Pull Request経由でのみ変更を反映する
-- `dev` ブランチからのPull Requestのみ許可する
-- 必須のGitHub Actionsが成功していることをマージ条件とする
-- Force Pushを禁止する
-- ブランチ削除を禁止する
+[アプリを試す](#アプリを試す) · [主要機能](#主要機能) · [設計・実装で重視したこと](#設計実装で重視したこと)
 
-### dev
+## アプリを試す
 
-- 直接Pushを禁止する
-- Pull Request経由でのみ変更を反映する
-- 必須のGitHub Actionsが成功していることをマージ条件とする
-- Force Pushを禁止する
+Docker Compose がアプリとデータベースをまとめて起動するため、**Java と PostgreSQL を個別にインストールする必要はありません。**
 
-## GitHub Actions
+### Windows で試す
 
-現在、以下のGitHub Actionsを利用しています。
+実行前に、次の条件を確認してください。
 
-| ワークフロー       | 役割                                                                              |
-| ------------------ | --------------------------------------------------------------------------------- |
-| CI                 | Java 21環境でコードフォーマット、ビルド、テスト、および品質チェックを実行します。 |
-| Validate PR Branch | `main` へのPull Requestが `dev` ブランチから作成されていることを検証します。      |
+- Windows 11 が Docker Desktop の公式動作要件を満たしていること。 [Windows 版の公式動作要件](https://docs.docker.com/desktop/setup/install/windows-install/)
+- Docker Desktop を Linux コンテナーモードで使うこと。
+- Docker Engine 28 以降と、`start --wait-timeout` に対応した Docker Compose が使えること。 [対応バージョン](docs/development/full-compose-technical-guide.md#実行環境)
+- 組織が管理する端末では、導入の可否と必要なライセンス契約を管理者に確認すること。
 
-## ブランチの後片付け
+<details>
+<summary>Docker Desktop の導入権限と利用条件</summary>
 
-Pull Requestのマージ後は、以下の手順でローカル環境を整理します。
+インストール方法や初回設定によっては管理者権限が必要です。Docker Desktop は組織や利用目的によって有料契約が必要です。 [Windows 版の導入手順と権限](https://docs.docker.com/desktop/setup/install/windows-install/)・[Docker Desktop の利用条件](https://docs.docker.com/subscription-billing/desktop-license/)
 
-1. GitHubでマージ済みのリモートブランチを自動削除します。
-2. `scripts/finish-issue.sh` を実行します。
+</details>
 
-このスクリプトでは、以下の処理を自動で実行します。
+1. Docker Desktop をインストールして起動します。
+2. GitHub の **Code → Download ZIP** から ZIP をダウンロードし、すべて展開します。
+3. 展開先の `windows` フォルダーを開き、`setup-local-environment.bat` をダブルクリックして完了を待ちます。
 
-- `dev` ブランチへ切り替え
-- `origin/dev` の最新状態を取得
-- 不要になったリモート追跡ブランチの削除
-- マージ済みローカルブランチの削除
+   > Windows のセキュリティ警告が表示される場合があります。実行前にバッチファイルの内容をご確認ください。所属組織のセキュリティポリシーに従い、実行の可否をご判断ください。
 
-## 開発
+4. 同じフォルダーの `start-local-environment.bat` をダブルクリックします。準備ができるとログイン画面が開きます。
+5. **[ログインと動作確認（テストアカウント）](docs/development/local-setup.md#ログインして試す)** に記載されているアカウントでログインします。
 
-### アプリケーション起動
+### 停止・再起動・削除
 
-```bash
-./mvnw spring-boot:run
-```
+- **停止・再起動**では、登録データが残ります。
+- **削除**を確認すると、このフォルダー専用の環境と登録データが削除されます。削除したデータは元に戻せません。
 
-### テスト実行
+<details>
+<summary>停止・再起動・削除の操作手順</summary>
 
-```bash
-./mvnw test
-```
+展開先の `windows` フォルダーから、以下の操作を行えます。
 
-### ビルド・品質チェック
+| 操作   | ダブルクリックするファイル     |
+| ------ | ------------------------------ |
+| 停止   | `stop-local-environment.bat`   |
+| 再起動 | `start-local-environment.bat`  |
+| 削除   | `remove-local-environment.bat` |
 
-```bash
-./mvnw verify
-```
+</details>
 
-## コード品質
+## 主要機能
 
-このプロジェクトでは、コード品質を維持するために以下のツールを使用しています。
+| 機能 | できること |
+| --- | --- |
+| 設備管理 | 設備を探し、設置場所などの基本情報を確認する。 |
+| 点検管理 | 設備ごとの基準に沿って点検結果を記録し、自動判定を確認する。 |
+| 履歴管理 | 設備ごとに過去の点検日時、担当者、入力値、判定を振り返る。 |
+| 権限管理 | 管理者は設備の登録・編集と点検項目・基準の設定を行い、点検担当者は点検を記録する。 |
 
-| ツール         | 目的                                           |
-| -------------- | ---------------------------------------------- |
-| Spotless       | Javaコードのフォーマットを統一                 |
-| Checkstyle     | コーディングルール・静的解析                   |
-| GitHub Actions | Push・Pull Request時に自動で品質チェックを実行 |
+## 画面紹介
 
-## API
+### 認証
 
-現在実装済みのAPIです。
+メールアドレスとパスワードでログインします。
 
-| メソッド | エンドポイント                                      | 説明                                       |
-| -------- | --------------------------------------------------- | ------------------------------------------ |
-| POST     | `/api/equipment`                                    | 設備を登録する                             |
-| GET      | `/api/equipment`                                    | 設備一覧を取得する                         |
-| GET      | `/api/equipment/{id}`                               | 設備詳細を取得する                         |
-| PUT      | `/api/equipment/{id}`                               | 設備情報を更新する                         |
-| DELETE   | `/api/equipment/{id}`                               | 設備を削除する                             |
-| POST     | `/api/inspections`                                  | 点検を登録する                             |
-| GET      | `/api/inspections`                                  | 点検一覧を取得する                         |
-| GET      | `/api/inspections/{id}`                             | 点検詳細を取得する                         |
-| PUT      | `/api/inspections/{id}`                             | 点検情報を更新する                         |
-| DELETE   | `/api/inspections/{id}`                             | 点検を削除する                             |
-| POST     | `/api/inspection-items`                             | 設備点検項目を登録する                     |
-| GET      | `/api/inspection-items`                             | 設備点検項目一覧を取得する                 |
-| GET      | `/api/inspection-items/{id}`                        | 設備点検項目を取得する                     |
-| GET      | `/api/inspection-items/equipment/{equipmentId}`     | 設備ごとの点検項目一覧を取得する           |
-| PUT      | `/api/inspection-items/{id}`                        | 設備点検項目を更新する                     |
-| DELETE   | `/api/inspection-items/{id}`                        | 設備点検項目を削除する                     |
-| POST     | `/api/inspection-results`                           | 点検結果を登録し、正常・異常を自動判定する |
-| GET      | `/api/inspection-results`                           | 点検結果一覧を取得する                     |
-| GET      | `/api/inspection-results/{id}`                      | 点検結果を取得する                         |
-| GET      | `/api/inspection-results/inspection/{inspectionId}` | 点検ごとの結果一覧を取得する               |
-| PUT      | `/api/inspection-results/{id}`                      | 点検結果を更新し、判定結果を再計算する     |
-| DELETE   | `/api/inspection-results/{id}`                      | 点検結果を削除する                         |
+![メールアドレスとパスワードの入力欄があるログイン画面](docs/images/screenshots/login.png)
 
-### エラーレスポンス
+### 権限管理
 
-| HTTPステータス  | 内容                                                                   |
-| --------------- | ---------------------------------------------------------------------- |
-| 400 Bad Request | 入力バリデーションエラー、点検結果の入力値不整合、設備整合性エラーなど |
-| 404 Not Found   | 指定した設備、点検、点検項目、点検結果などが存在しない                 |
-| 409 Conflict    | 設備コードなど一意制約対象の値が重複している                           |
+- **共通** — ダッシュボードで設備を検索し、詳細や履歴を開きます。
+- **管理者（ADMIN）** — 「新規登録」から設備を登録し、設備詳細から編集や点検項目の設定に進みます。
+- **点検担当者（INSPECTOR）** — 設備ごとの「点検する」から点検を記録します。
+
+![設備ごとに点検するリンクがある点検担当者の設備一覧](docs/images/screenshots/dashboard-inspector.png)
+
+管理者の画面は [冒頭のスクリーンショット](#システム概要) に掲載しています。
+
+### 設備管理
+
+登録画面で設備コードや設置場所などを入力します。詳細画面では登録内容を確認し、権限に応じた操作へ進みます。
+
+![設備コード、設備名、設置場所などを入力する設備登録画面](docs/images/screenshots/equipment-create.png)
+
+![設備の基本情報と関連操作へのリンクがある設備詳細画面](docs/images/screenshots/equipment-detail.png)
+
+### 点検管理
+
+対象設備を確認し、項目ごとの測定値や確認結果、必要に応じてコメントを入力します。
+
+![対象設備と項目別の入力欄が表示された点検実施画面](docs/images/screenshots/inspection-record.png)
+
+### 履歴管理
+
+履歴一覧で点検日時と担当者を確認し、詳細を開いて項目ごとの記録と判定を参照します。
+
+![設備ごとの点検日時と点検者が並ぶ履歴一覧](docs/images/screenshots/inspection-history.png)
+
+![項目ごとの入力値と正常・異常の判定を表示する履歴詳細](docs/images/screenshots/inspection-history-detail.png)
+
+## 開発背景・目的
+
+設備台帳と点検記録を別々に管理すると、対象設備の過去の点検結果を探すのに手間がかかります。担当者の判断に任せると、同じ点検項目でも判定基準をそろえにくくなります。
+
+このアプリは、設備に点検項目と履歴をひも付け、記録から振り返りまでを一つの流れで扱えるようにします。結果は事前に設定した基準で判定します。
+
+## 使用技術
+
+| 分野             | 技術                                                         |
+| ---------------- | ------------------------------------------------------------ |
+| アプリケーション | Java 21、Spring Boot、Spring MVC、Spring Security            |
+| 画面             | Thymeleaf、HTML、CSS                                         |
+| データ           | Spring Data JPA、PostgreSQL 17                               |
+| ビルド・検証     | Maven Wrapper、JUnit、Spring Boot Test、Spotless、Checkstyle |
+| 実行環境・自動化 | Docker Compose、GitHub Actions、Terraform、AWS               |
+
+## システム構成
+
+ブラウザーから Spring Boot アプリケーションにアクセスします。アプリケーションは Thymeleaf で画面を生成し、Spring Data JPA を通じて PostgreSQL を読み書きします。
+
+### ローカル環境（標準構成）
+
+Docker Compose でアプリケーションと PostgreSQL をまとめて起動します。ブラウザーはローカルアドレスからアプリケーションに接続し、アプリケーションは Docker 内のネットワークを経由して PostgreSQL に接続します。
+
+### 開発者向け環境
+
+PostgreSQL を Docker で動かし、アプリケーションをホスト側で起動します。Java のコードをホスト上で実行・デバッグするときに使う構成です。
+
+### AWS 向け構成
+
+Terraform で ALB、ECS on Fargate、RDS for PostgreSQL、ECR などを定義しています。ALB がリクエストを ECS 上のアプリケーションに転送し、アプリケーションが RDS に接続する構成です。 [AWS 構成設計](docs/design/05-aws-architecture.md)
+
+## 設計・実装で重視したこと
+
+### 認証・認可によるアクセス制御
+
+Spring Security でログインを扱い、利用者のロールに応じてアクセスを制御します。
+
+- 画面では、ロールに応じて操作ボタンを表示します。
+- サーバー側では、リクエスト先ごとに操作に必要な権限を確認します。
+- 点検担当者が設備登録画面の URL を直接開いた場合も、サーバー側でアクセスを拒否します。
+
+### アプリケーションの責務分離
+
+| 層 | 責務 |
+| --- | --- |
+| Controller | リクエストを受け、画面や API の応答を返す。 |
+| Service | 設備の登録や点検結果の判定などの業務ルールを扱う。 |
+| Repository | データベースから検索し、データを保存する。 |
+
+業務ルールを Service に置くことで、画面処理から独立してテストできます。
 
 ### 点検結果の自動判定
 
-点検結果はサーバー側で判定する。
+- 数値は、設定された下限・上限と比較します。
+- 「はい／いいえ」は、正常として設定した値と照合します。
 
-- `NUMERIC`: 正常下限値・正常上限値と実測値を比較して `OK` / `NG` を判定する
-- `BOOLEAN`: `normalBooleanValue` と入力値を比較して `OK` / `NG` を判定する
-- `NOT_APPLICABLE`: 今回の点検で判定対象外の場合に使用する
+担当者が変わっても、同じ点検項目には同じ基準を適用できます。 [自動判定の仕様](docs/development/development-guide.md#点検結果の自動判定)
 
-### コードフォーマット
+### ローカル環境におけるDB初期化の保護
 
-Javaコードを自動整形します。
+ローカルのセットアップ手順では、アプリケーションの DB 初期化処理を使って次の確認を行います。
 
-```bash
-./mvnw spotless:apply
-```
+- 明示的な初回初期化は、空の DB に限って実行します。
+- DB 単位のロックを取得し、同じ DB の初期化が同時に実行されるのを防ぎます。
+- 初期化の中断を示すマーカーが残っている場合は、通常起動を拒否します。
+- 初期化済みの DB には、デモデータを再投入しません。
 
-フォーマットが適用されているか確認します。
+### ローカル環境の分離とデータ保持
 
-```bash
-./mvnw spotless:check
-```
+- Windows と Linux／WSL のランチャーで、作業フォルダーごとにセットアップ・起動・停止・削除を行います。
+- 登録データは、各環境専用の DB ボリュームに保存します。
+- 停止や再起動でもボリュームを保持するため、登録データが残ります。
+- 削除時はランチャーが対象環境を確認し、利用者の明示的な承認を求めます。 [ランチャーの構成と復旧](docs/development/full-compose-technical-guide.md#ランチャーの構成と復旧)
 
-### 静的解析
+## テスト・CI/CD
 
-コーディングルールに違反していないか確認します。
+### 自動テスト
 
-```bash
-./mvnw checkstyle:check
-```
+- ロール別のアクセス制御、設備の登録・編集、点検結果の判定・保存、DB 初期化をテストします。
+- ランチャーの Docker 接続先の選択や、ホスト側での起動にはシェルの回帰テストがあります。
 
-### ビルド・テスト・品質チェック
+### CI（継続的インテグレーション）
 
-ビルド、テスト、および品質チェックをまとめて実行します。
+GitHub Actions は、`dev`・`main` への Pull Request やプッシュを対象に、変更内容に応じてチェックを実行します。
 
-```bash
-./mvnw verify
-```
+- Java 関連の変更では、Spotless の書式チェックと Maven の `verify` を実行します。
+- Terraform 関連の変更では、書式と構成を確認します。
 
-### CI
+### CD（AWSへのデプロイ）
 
-GitHub Actionsでは以下の順番で自動実行されます。
+AWS 向けのワークフローは、対象ファイルの変更が `main` にプッシュされたとき、または手動実行時に起動します。ビルドとテストの後、ECS サービスが稼働中で安定したことを確認できた場合に、イメージを ECR に登録して ECS を更新します。 [CI/CD の設計](docs/design/07-ci-cd-overview.md)
 
-1. Spotlessによるフォーマットチェック
-2. Maven Verify（コンパイル・テスト・パッケージ・Checkstyle）
+### 開発フロー
 
-## Git Hooks
+GitHub Issue を起点とし、必要に応じて設計を確認してから実装と検証を行います。Pull Request で変更内容と検証結果を共有し、レビューと CI を経て `dev` に統合します。 [開発フロー](docs/development/development-guide.md#開発フロー)
 
-このプロジェクトでは、Git Hooksの管理に **Husky**、コミットメッセージの検証に **Commitlint** を使用しています。
+## 関連ドキュメント
 
-### セットアップ
+| 目的          | ドキュメント                                                                                                                                                                                             |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| システム設計  | [システム概要](docs/system-overview.md)・[画面設計](docs/design/04-screen-design.md)・[テーブル定義](docs/design/03-table-definition.md)                                                                 |
+| ローカル起動  | [Windows のセットアップと動作確認](docs/development/local-setup.md)・[Windows／Linux・WSL の起動](docs/development/full-compose.md)                                                                      |
+| 開発・復旧    | [開発ガイド](docs/development/development-guide.md)・[全体 Docker Compose の技術ガイド](docs/development/full-compose-technical-guide.md)・[DB 専用環境とホスト起動](docs/development/docker-compose.md) |
+| 検証記録      | [全体 Docker Compose・ランチャー](docs/verification/full-compose-verification.md)・[DB 専用環境・ホスト起動](docs/verification/docker-compose-verification.md)                                           |
+| AWS・インフラ | [AWS 構成設計](docs/design/05-aws-architecture.md)・[Terraform の開発・運用手順](docs/development/terraform.md)                                                                                          |
 
-依存ライブラリをインストールします。
+## 開発状況・今後の予定
 
-```bash
-npm install
-```
-
-Git Hooksは以下のコマンドで自動的にセットアップされます。
-
-```bash
-npm run prepare
-```
-
-### コミットメッセージ
-
-Conventional Commits のルールに従ってコミットメッセージを記述してください。
-
-例：
-
-```text
-feat: add inspection result API
-fix: resolve login validation bug
-refactor: simplify inspection service
-docs: update README
-test: add user service tests
-chore: configure git hooks
-```
-
-### Hook一覧
-
-| Hook       | 役割                                                               |
-| ---------- | ------------------------------------------------------------------ |
-| pre-commit | Spotlessによるコードフォーマットチェック                           |
-| commit-msg | Conventional Commitsに従ったコミットメッセージを検証               |
-| pre-push   | `./mvnw verify` を実行し、品質チェックを通過した場合のみPushを許可 |
+- **実装済み** — 設備の検索・登録・編集、点検項目の設定、点検記録と履歴表示、ロール別の画面・操作制御、ローカル起動ランチャー。
+- **動作確認済み** — Windows と WSL のローカル環境で、両ロールのログイン、設備登録、点検記録と履歴表示、停止・再起動後のデータ保持を確認した記録があります。
+  検証環境と確認範囲の詳細は、検証記録にまとめています。 [全体 Docker Compose の検証記録](docs/verification/full-compose-verification.md)
+- **AWS** — インフラ定義とデプロイ用ワークフローがあります。
+  現時点の稼働状況と外部公開の可否は未確認です。
+- **今後の検討候補** — 点検履歴の CSV 出力や点検期限の通知は、画面設計書に記載している将来の検討項目です。 [未決事項・将来拡張](docs/design/04-screen-design.md#6-未決事項将来拡張)

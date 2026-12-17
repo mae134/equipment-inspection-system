@@ -1,0 +1,87 @@
+/* 設備詳細画面の基本設定 */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  max-width: var(--content-width-wide);
+  margin: 40px auto;
+  padding: 0 var(--space-6);
+  background: var(--color-background);
+  color: var(--color-text);
+  line-height: 1.6;
+}
+
+/* 設備情報の見出し */
+.ui-card h2 {
+  margin: 0 0 var(--space-6);
+  font-size: var(--font-size-lg);
+}
+
+/* 設備情報のレイアウト */
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin: 0;
+}
+
+.detail-group {
+  min-width: 0;
+}
+
+.detail-group-full {
+  grid-column: 1 / -1;
+}
+
+/* 設備情報の項目名 */
+.detail-group dt {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+/* 設備情報の値 */
+.detail-group dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+/* 備考の改行を維持 */
+.detail-group .description {
+  white-space: pre-wrap;
+}
+
+/* 設備操作ボタンの配置 */
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+/* 設備操作ボタンの文字サイズ */
+.detail-actions .ui-button {
+  font-size: var(--font-size-sm);
+}
+
+/* スマートフォン対応 */
+@media (max-width: 640px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-5);
+  }
+
+  .detail-actions {
+    flex-direction: column;
+  }
+
+  .detail-actions .ui-button {
+    width: 100%;
+  }
+}

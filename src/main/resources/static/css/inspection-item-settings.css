@@ -1,0 +1,142 @@
+/* 点検項目設定画面の基本設定 */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  max-width: var(--content-width-wide);
+  margin: 40px auto;
+  padding: 0 var(--space-6);
+  background: var(--color-background);
+  color: var(--color-text);
+  line-height: 1.6;
+}
+
+/* カード間の余白 */
+.ui-page > .ui-card {
+  margin-bottom: var(--space-6);
+}
+
+/* カードの見出し */
+.ui-card h2 {
+  margin: 0 0 var(--space-6);
+  font-size: var(--font-size-lg);
+}
+
+/* 対象設備の情報 */
+.equipment-summary {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* 点検項目一覧 */
+.items-table {
+  min-width: 760px;
+  font-size: var(--font-size-sm);
+}
+
+.items-table th {
+  white-space: nowrap;
+}
+
+.items-table td {
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+/* 一覧の編集ボタン */
+.items-table .ui-button {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+/* メッセージの余白 */
+.ui-alert {
+  margin: 0 0 var(--space-6);
+}
+
+.ui-alert p {
+  margin: 0;
+}
+
+/* フォーム項目の基本設定 */
+.ui-form-field {
+  min-width: 0;
+}
+
+.ui-field-error,
+.ui-field-hint {
+  margin: 0;
+}
+
+/* フォーム項目の横並び */
+.form-row {
+  display: flex;
+  gap: var(--space-5);
+}
+
+.form-row > .ui-form-field {
+  flex: 1;
+}
+
+/* 数値型・真偽値型の設定欄 */
+.form-group {
+  min-width: 0;
+  margin: 0 0 var(--space-6);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+/* 設定欄の見出し */
+.form-group legend {
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+/* 設定欄の補足説明 */
+.form-group > .ui-field-hint {
+  margin-bottom: var(--space-4);
+}
+
+/* 設定欄の末尾にあるフォーム項目の余白調整 */
+.form-group > .ui-form-field:last-child,
+.form-group > .form-row:last-child > .ui-form-field {
+  margin-bottom: 0;
+}
+
+/* 種類に応じた設定欄の非表示 */
+.form-group[hidden] {
+  display: none;
+}
+
+/* 説明入力欄 */
+textarea.ui-input {
+  resize: vertical;
+}
+
+/* フォーム操作ボタンの区切り */
+.ui-form-actions {
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+/* スマートフォン対応 */
+@media (max-width: 640px) {
+  .form-row {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .form-group {
+    padding: var(--space-4);
+  }
+
+  .form-group > .form-row:last-child > .ui-form-field:not(:last-child) {
+    margin-bottom: var(--space-5);
+  }
+}
